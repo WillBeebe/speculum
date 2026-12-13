@@ -10,7 +10,10 @@ import (
 	"strings"
 )
 
-const streamChunkSize = 64 * 1024
+const (
+	streamChunkSize = 64 * 1024
+	emptyFileSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+)
 
 // FileDigest holds the streaming SHA-256 digest and byte size of a file.
 type FileDigest struct {
@@ -52,23 +55,54 @@ func HashReader(r io.Reader) (FileDigest, error) {
 	}, nil
 }
 
-// HashFile computes the streaming SHA-256 digest and byte length of a regular
-// local file without loading the entire file into memory.
-func HashFile(path string) (FileDigest, error) {
-	if strings.TrimSpace(path) == "" {
-		return FileDigest{}, fmt.Errorf("%w: file path is required", ErrMissingData)
+// openRegularFileVerified opens path only if it is a regular file (never a
+// symlink or directory) and verifies that the opened file descriptor refers to
+// the exact same file identity returned by os.Lstat.
+func openRegularFileVerified(path string) (*os.File, os.FileInfo, error) {
+	if path == "" {
+		return nil, nil, fmt.Errorf("%w: file path is required", ErrMissingData)
 	}
-	info, err := os.Stat(path)
+	if strings.TrimSpace(path) == "" {
+		return nil, nil, fmt.Errorf("%w: file path must not be blank", ErrInvalidInput)
+	}
+	linfo, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return FileDigest{}, fmt.Errorf("%w: file not found: %s", ErrMissingData, path)
+			return nil, nil, fmt.Errorf("%w: file not found: %s", ErrMissingData, path)
 		}
-		return FileDigest{}, err
+		return nil, nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return FileDigest{}, fmt.Errorf("%w: %s is not a regular file", ErrInvalidInput, path)
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return nil, nil, fmt.Errorf("%w: %s is a symlink (refusing to follow symlinks)", ErrInvalidInput, path)
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("%w: %s is not a regular file", ErrInvalidInput, path)
 	}
 	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	finfo, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	if !finfo.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("%w: opened %s is not a regular file", ErrInvalidInput, path)
+	}
+	if !os.SameFile(linfo, finfo) {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("%w: %s changed between lstat and open", ErrInvalidInput, path)
+	}
+	return f, finfo, nil
+}
+
+// HashFile computes the streaming SHA-256 digest and byte length of a regular
+// local file without loading the entire file into memory. Symlinks are rejected
+// and the opened file identity is verified against os.Lstat.
+func HashFile(path string) (FileDigest, error) {
+	f, _, err := openRegularFileVerified(path)
 	if err != nil {
 		return FileDigest{}, err
 	}
@@ -78,39 +112,16 @@ func HashFile(path string) (FileDigest, error) {
 
 // CompareFilesStreaming streams two regular files in fixed-size chunks,
 // computing both SHA-256 digests, both sizes, byte equality, and the exact
-// zero-based offset of the first differing byte when they differ.
+// zero-based offset of the first differing byte when they differ. Symlinks are
+// rejected and both opened file identities are verified against os.Lstat.
 func CompareFilesStreaming(pathA, pathB string) (FileComparison, error) {
-	if strings.TrimSpace(pathA) == "" || strings.TrimSpace(pathB) == "" {
-		return FileComparison{}, fmt.Errorf("%w: both file paths are required", ErrMissingData)
-	}
-	infoA, err := os.Stat(pathA)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return FileComparison{}, fmt.Errorf("%w: file not found: %s", ErrMissingData, pathA)
-		}
-		return FileComparison{}, err
-	}
-	if !infoA.Mode().IsRegular() {
-		return FileComparison{}, fmt.Errorf("%w: %s is not a regular file", ErrInvalidInput, pathA)
-	}
-	infoB, err := os.Stat(pathB)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return FileComparison{}, fmt.Errorf("%w: file not found: %s", ErrMissingData, pathB)
-		}
-		return FileComparison{}, err
-	}
-	if !infoB.Mode().IsRegular() {
-		return FileComparison{}, fmt.Errorf("%w: %s is not a regular file", ErrInvalidInput, pathB)
-	}
-
-	fa, err := os.Open(pathA)
+	fa, _, err := openRegularFileVerified(pathA)
 	if err != nil {
 		return FileComparison{}, err
 	}
 	defer fa.Close()
 
-	fb, err := os.Open(pathB)
+	fb, _, err := openRegularFileVerified(pathB)
 	if err != nil {
 		return FileComparison{}, err
 	}

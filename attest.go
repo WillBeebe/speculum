@@ -218,8 +218,8 @@ func LoadAttestation(path string) (AttestationEnvelope, error) {
 }
 
 func resolveRecipeDigest(recipeDigest, recipeFile string) (string, error) {
-	hasDigest := strings.TrimSpace(recipeDigest) != ""
-	hasFile := strings.TrimSpace(recipeFile) != ""
+	hasDigest := recipeDigest != ""
+	hasFile := recipeFile != ""
 	if hasDigest && hasFile {
 		return "", fmt.Errorf("%w: specify either recipe_digest or recipe_file, not both", ErrInvalidInput)
 	}
@@ -227,10 +227,16 @@ func resolveRecipeDigest(recipeDigest, recipeFile string) (string, error) {
 		return "", fmt.Errorf("%w: recipe_digest or recipe_file is required", ErrMissingData)
 	}
 	if hasDigest {
+		if strings.TrimSpace(recipeDigest) == "" {
+			return "", fmt.Errorf("recipe_digest: %w: must not be blank", ErrInvalidInput)
+		}
 		if err := ValidateSHA256(recipeDigest); err != nil {
 			return "", fmt.Errorf("recipe_digest: %w", err)
 		}
 		return recipeDigest, nil
+	}
+	if strings.TrimSpace(recipeFile) == "" {
+		return "", fmt.Errorf("recipe_file: %w: must not be blank", ErrInvalidInput)
 	}
 	fd, err := HashFile(recipeFile)
 	if err != nil {
@@ -264,6 +270,9 @@ func validateAttestationPayload(a Attestation, pinnedKey nex.Public, streamID, p
 	}
 	if a.ArtifactSize < 0 {
 		return fmt.Errorf("%w: artifact_size must be >= 0", ErrInvalidInput)
+	}
+	if (a.ArtifactSize == 0) != (a.ArtifactSHA256 == emptyFileSHA256) {
+		return fmt.Errorf("%w: artifact_size %d is inconsistent with artifact_sha256", ErrTamperedAttestation, a.ArtifactSize)
 	}
 	if err := validateTextField("source_revision", a.SourceRevision, MaxSourceRevisionBytes); err != nil {
 		return err

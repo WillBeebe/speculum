@@ -146,6 +146,44 @@ func TestCLISampleThenVerifySuccessAndNegativeCases(t *testing.T) {
 	if mutReport.Result.ReasonCode != handoff.ReasonArtifactDigestMismatch {
 		t.Errorf("reason_code=%q, want %q", mutReport.Result.ReasonCode, handoff.ReasonArtifactDigestMismatch)
 	}
+
+	// Negative case 3: --out aliasing --handoff or --artifact is rejected.
+	var aliasOut, aliasErr bytes.Buffer
+	code = run([]string{
+		"verify",
+		"--handoff", exported.HandoffPath,
+		"--artifact", exported.ArtifactPath,
+		"--slot", exported.Slot,
+		"--expected-task-id", exported.ExpectedTaskID,
+		"--expected-result-hash", exported.ExpectedResultHash,
+		"--out", exported.HandoffPath,
+	}, &aliasOut, &aliasErr)
+	if code != exitUsage {
+		t.Fatalf("aliased --out exited %d, want %d (stderr=%q)", code, exitUsage, aliasErr.String())
+	}
+
+	// Verify --out writes 0600 permissions without overriding restrictive umask.
+	reportOutPath := filepath.Join(outDir, "receipt.json")
+	var fileOut, fileErr bytes.Buffer
+	code = run([]string{
+		"verify",
+		"--handoff", exported.HandoffPath,
+		"--artifact", exported.ArtifactPath,
+		"--slot", exported.Slot,
+		"--expected-task-id", exported.ExpectedTaskID,
+		"--expected-result-hash", exported.ExpectedResultHash,
+		"--out", reportOutPath,
+	}, &fileOut, &fileErr)
+	if code != exitOK {
+		t.Fatalf("verify --out exited %d, stderr=%q", code, fileErr.String())
+	}
+	info, err := os.Lstat(reportOutPath)
+	if err != nil {
+		t.Fatalf("lstat receipt: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("receipt file mode=%04o, want 0600", perm)
+	}
 }
 
 func TestCLIUsageErrors(t *testing.T) {

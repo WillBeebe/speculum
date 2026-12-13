@@ -227,6 +227,67 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 			t.Fatalf("compare same signer status=%q, want error", rep.Status)
 		}
 	}
+
+	// 9. Compare --require-files --artifact <unrelated-file> when A != B -> exit 1 (unverifiable, NOT signed_mismatch).
+	unrelated := filepath.Join(dir, "unrelated.bin")
+	if err := os.WriteFile(unrelated, []byte("neither-a-nor-b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	{
+		var out, errBuf bytes.Buffer
+		code := run([]string{
+			"compare",
+			"--attestation-a", attA, "--key-a", pubA,
+			"--attestation-b", attDiv, "--key-b", pubB,
+			"--require-files",
+			"--artifact", unrelated,
+		}, &out, &errBuf)
+		if code != exitError {
+			t.Fatalf("compare unrelated shared artifact exit=%d, want 1; stdout=%s", code, out.String())
+		}
+		rep := decodeSingleAgentReport(t, out.Bytes())
+		if rep.Status != speculum.StatusError {
+			t.Fatalf("compare unrelated shared artifact status=%q, want error", rep.Status)
+		}
+	}
+
+	// 10. Blank explicit flags on verify and compare must be rejected (exit 1, never silently skipped).
+	for _, args := range [][]string{
+		{"verify", "--attestation", attA, "--key", pubA, "--artifact", " "},
+		{"verify", "--attestation", attA, "--key", pubA, "--artifact", ""},
+		{"verify", "--attestation", attA, "--key", pubA, "--expect-recipe-digest", " "},
+		{"verify", "--attestation", attA, "--key", pubA, "--expect-recipe-file", " "},
+		{"verify", "--attestation", attA, "--key", pubA, "--expect-source", " "},
+		{"compare", "--attestation-a", attA, "--key-a", pubA, "--attestation-b", attB, "--key-b", pubB, "--artifact", " "},
+		{"compare", "--attestation-a", attA, "--key-a", pubA, "--attestation-b", attB, "--key-b", pubB, "--expect-recipe-digest", " "},
+	} {
+		var out, errBuf bytes.Buffer
+		if code := run(args, &out, &errBuf); code != exitError {
+			t.Fatalf("run(%v) exit=%d, want 1; stdout=%s", args, code, out.String())
+		}
+		if rep := decodeSingleAgentReport(t, out.Bytes()); rep.Status != speculum.StatusError {
+			t.Fatalf("run(%v) status=%q, want error", args, rep.Status)
+		}
+	}
+
+	// 11. Symlink artifact rejected across digest, attest, verify, and compare.
+	artLink := filepath.Join(dir, "link-a.bin")
+	if err := os.Symlink(artA, artLink); err == nil {
+		for _, args := range [][]string{
+			{"digest", "--file", artLink},
+			{"attest", "--key", privA, "--artifact", artLink, "--source-revision", rev, "--recipe-file", recipePath, "--out", filepath.Join(dir, "link-att.json")},
+			{"verify", "--attestation", attA, "--key", pubA, "--artifact", artLink},
+			{"compare", "--attestation-a", attA, "--key-a", pubA, "--attestation-b", attB, "--key-b", pubB, "--artifact-a", artLink, "--artifact-b", artB},
+		} {
+			var out, errBuf bytes.Buffer
+			if code := run(args, &out, &errBuf); code != exitError {
+				t.Fatalf("symlink run(%v) exit=%d, want 1; stdout=%s", args, code, out.String())
+			}
+			if rep := decodeSingleAgentReport(t, out.Bytes()); rep.Status != speculum.StatusError {
+				t.Fatalf("symlink run(%v) status=%q, want error", args, rep.Status)
+			}
+		}
+	}
 }
 
 func TestCLIFailureExitsAndHelp(t *testing.T) {

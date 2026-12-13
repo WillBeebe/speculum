@@ -388,6 +388,9 @@ func TestVerify_StrictJSONAndTrailingDataRejected(t *testing.T) {
 		{name: "array", data: []byte("[]")},
 		{name: "string", data: []byte(`"hello"`)},
 		{name: "truncated object", data: []byte(`{"Task":`)},
+		{name: "invalid UTF-8", data: []byte("{\"Task\":\"\xff\"}")},
+		{name: "duplicate case-variant key", data: []byte(`{"Task":{},"task":{}}`)},
+		{name: "excessive nesting depth", data: []byte(strings.Repeat(`{"a":`, maxJSONNestingDepth+2) + `1` + strings.Repeat(`}`, maxJSONNestingDepth+2))},
 	}
 	for _, tc := range invalidJSONCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,6 +398,48 @@ func TestVerify_StrictJSONAndTrailingDataRejected(t *testing.T) {
 			assertFailure(t, rep, err, ErrInvalidJSON, ReasonInvalidJSON)
 		})
 	}
+}
+
+func TestVerifyFiles_SymlinksRejected(t *testing.T) {
+	dir := t.TempDir()
+	bundle, err := BuildLocalHandoff(filepath.Join(dir, "store"), DemoConfig{})
+	if err != nil {
+		t.Fatalf("BuildLocalHandoff: %v", err)
+	}
+	handoffPath := filepath.Join(dir, "handoff.json")
+	artifactPath := filepath.Join(dir, "artifact.json")
+	if err := os.WriteFile(handoffPath, bundle.HandoffJSON, 0o600); err != nil {
+		t.Fatalf("write handoff: %v", err)
+	}
+	if err := os.WriteFile(artifactPath, bundle.ArtifactBytes, 0o600); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+	handoffLink := filepath.Join(dir, "handoff-link.json")
+	artifactLink := filepath.Join(dir, "artifact-link.json")
+	if err := os.Symlink(handoffPath, handoffLink); err != nil {
+		t.Fatalf("symlink handoff: %v", err)
+	}
+	if err := os.Symlink(artifactPath, artifactLink); err != nil {
+		t.Fatalf("symlink artifact: %v", err)
+	}
+
+	rep1, err1 := VerifyFiles(VerifyRequest{
+		HandoffPath:        handoffLink,
+		ArtifactPath:       artifactPath,
+		Slot:               bundle.Slot,
+		ExpectedTaskID:     bundle.ExpectedTaskID,
+		ExpectedResultHash: bundle.ExpectedResultHash,
+	})
+	assertFailure(t, rep1, err1, ErrInvalidInput, ReasonHandoffReadError)
+
+	rep2, err2 := VerifyFiles(VerifyRequest{
+		HandoffPath:        handoffPath,
+		ArtifactPath:       artifactLink,
+		Slot:               bundle.Slot,
+		ExpectedTaskID:     bundle.ExpectedTaskID,
+		ExpectedResultHash: bundle.ExpectedResultHash,
+	})
+	assertFailure(t, rep2, err2, ErrInvalidInput, ReasonArtifactReadError)
 }
 
 func TestVerify_InputSizeBoundsAndSlotValidation(t *testing.T) {

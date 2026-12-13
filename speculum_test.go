@@ -565,6 +565,21 @@ func TestCompareReproducedSignedMismatchAndUnverifiable(t *testing.T) {
 		}
 	})
 
+	t.Run("unverifiable when shared local artifact matches neither divergent attestation", func(t *testing.T) {
+		rep := speculum.CompareFiles(speculum.CompareFilesOptions{
+			AttestationPathA:   attAPath,
+			KeyPathA:           pubAPath,
+			AttestationPathB:   attBDivPath,
+			KeyPathB:           pubBPath,
+			SharedArtifactPath: artPostTamperPath,
+			RequireFiles:       true,
+		})
+		assertUnverifiable(t, rep, speculum.ReasonArtifactFileMismatch)
+		if len(rep.FileChecks) != 2 || rep.FileChecks[0].MatchesAttested || rep.FileChecks[1].MatchesAttested {
+			t.Fatalf("expected both file checks false, got %+v", rep.FileChecks)
+		}
+	})
+
 	t.Run("unverifiable on same signer", func(t *testing.T) {
 		rep := speculum.Compare(speculum.CompareOptions{
 			AttestationA: &attA, KeyA: pubA.Public,
@@ -685,4 +700,267 @@ func containsReason(issues []speculum.Issue, code speculum.ReasonCode) bool {
 		}
 	}
 	return false
+}
+
+func TestSymlinksRejectedAcrossReadsAndWrites(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 13, 19, 0, 0, 0, time.UTC)
+
+	privA, pubA, err := speculum.GenerateKeyPair("alpha", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privB, pubB, err := speculum.GenerateKeyPair("beta", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	privAPath := filepath.Join(dir, "a.priv.json")
+	pubAPath := filepath.Join(dir, "a.pub.json")
+	privBPath := filepath.Join(dir, "b.priv.json")
+	pubBPath := filepath.Join(dir, "b.pub.json")
+	if err := speculum.WriteKeyPair(privAPath, pubAPath, privA, pubA, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := speculum.WriteKeyPair(privBPath, pubBPath, privB, pubB, false); err != nil {
+		t.Fatal(err)
+	}
+
+	realArt := filepath.Join(dir, "real-artifact.bin")
+	if err := os.WriteFile(realArt, []byte("real-binary-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	realRecipe := filepath.Join(dir, "real-recipe.txt")
+	if err := os.WriteFile(realRecipe, []byte("go build -trimpath\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	artLink := filepath.Join(dir, "artifact-link.bin")
+	if err := os.Symlink(realArt, artLink); err != nil {
+		t.Fatal(err)
+	}
+	recipeLink := filepath.Join(dir, "recipe-link.txt")
+	if err := os.Symlink(realRecipe, recipeLink); err != nil {
+		t.Fatal(err)
+	}
+	pubLink := filepath.Join(dir, "pub-link.json")
+	if err := os.Symlink(pubAPath, pubLink); err != nil {
+		t.Fatal(err)
+	}
+
+	// HashFile and CompareFilesStreaming reject symlinks.
+	if _, err := speculum.HashFile(artLink); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("HashFile(symlink) err = %v, want ErrInvalidInput", err)
+	}
+	if _, err := speculum.CompareFilesStreaming(realArt, artLink); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("CompareFilesStreaming(real, symlink) err = %v, want ErrInvalidInput", err)
+	}
+	if _, err := speculum.CompareFilesStreaming(artLink, realArt); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("CompareFilesStreaming(symlink, real) err = %v, want ErrInvalidInput", err)
+	}
+
+	// AttestFile rejects symlink artifact and symlink recipe.
+	if _, err := speculum.AttestFile(speculum.AttestOptions{
+		Identity: privA.Identity, ArtifactPath: artLink, SourceRevision: "git:123", RecipeFile: realRecipe, Now: now,
+	}); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("AttestFile(symlink artifact) err = %v, want ErrInvalidInput", err)
+	}
+	if _, err := speculum.AttestFile(speculum.AttestOptions{
+		Identity: privA.Identity, ArtifactPath: realArt, SourceRevision: "git:123", RecipeFile: recipeLink, Now: now,
+	}); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("AttestFile(symlink recipe) err = %v, want ErrInvalidInput", err)
+	}
+
+	// Valid attestations for realArt.
+	attA, err := speculum.AttestFile(speculum.AttestOptions{
+		Identity: privA.Identity, ArtifactPath: realArt, SourceRevision: "git:123", RecipeFile: realRecipe, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attB, err := speculum.AttestFile(speculum.AttestOptions{
+		Identity: privB.Identity, ArtifactPath: realArt, SourceRevision: "git:123", RecipeFile: realRecipe, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attAPath := filepath.Join(dir, "att-a.json")
+	attBPath := filepath.Join(dir, "att-b.json")
+	if err := speculum.WriteAttestation(attAPath, attA, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := speculum.WriteAttestation(attBPath, attB, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// VerifySingleFile rejects symlink artifact, symlink recipe, and symlink key.
+	if rep := speculum.VerifySingleFile(speculum.VerifySingleOptions{
+		AttestationPath: attAPath, KeyPath: pubAPath, ArtifactPath: artLink,
+	}); rep.Verified || !containsReason(rep.Issues, speculum.ReasonInvalidInput) {
+		t.Fatalf("VerifySingleFile(symlink artifact) = %+v, want invalid_input", rep)
+	}
+	if rep := speculum.VerifySingleFile(speculum.VerifySingleOptions{
+		AttestationPath: attAPath, KeyPath: pubAPath, ExpectedRecipeFile: recipeLink,
+	}); rep.Verified || !containsReason(rep.Issues, speculum.ReasonInvalidInput) {
+		t.Fatalf("VerifySingleFile(symlink recipe) = %+v, want invalid_input", rep)
+	}
+	if _, err := speculum.LoadPublicKey(pubLink); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("LoadPublicKey(symlink) err = %v, want ErrInvalidInput", err)
+	}
+
+	// CompareFiles rejects symlink artifact in two-file and shared modes.
+	assertUnverifiable(t, speculum.CompareFiles(speculum.CompareFilesOptions{
+		AttestationPathA: attAPath, KeyPathA: pubAPath,
+		AttestationPathB: attBPath, KeyPathB: pubBPath,
+		ArtifactPathA: realArt, ArtifactPathB: artLink,
+	}), speculum.ReasonInvalidInput)
+	assertUnverifiable(t, speculum.CompareFiles(speculum.CompareFilesOptions{
+		AttestationPathA: attAPath, KeyPathA: pubAPath,
+		AttestationPathB: attBPath, KeyPathB: pubBPath,
+		SharedArtifactPath: artLink,
+	}), speculum.ReasonInvalidInput)
+
+	// WriteKeyPair refuses to follow a symlink even with force=true, preserving target.
+	victim := filepath.Join(dir, "victim.txt")
+	if err := os.WriteFile(victim, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	privLink := filepath.Join(dir, "priv-link.json")
+	if err := os.Symlink(victim, privLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := speculum.WriteKeyPair(privLink, filepath.Join(dir, "new.pub.json"), privA, pubA, true); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("WriteKeyPair(symlink, force=true) err = %v, want ErrInvalidInput", err)
+	}
+	gotVictim, err := os.ReadFile(victim)
+	if err != nil || string(gotVictim) != "untouched" {
+		t.Fatalf("symlink target was modified: %q err=%v", string(gotVictim), err)
+	}
+}
+
+func TestKeygenPreExisting0644AndAliasSafety(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 13, 19, 30, 0, 0, time.UTC)
+	priv, pub, err := speculum.GenerateKeyPair("alpha", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	existing := filepath.Join(dir, "preexisting.json")
+	if err := os.WriteFile(existing, []byte("keep-me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pubPath := filepath.Join(dir, "out.pub.json")
+
+	// Without force, pre-existing 0644 file is refused and contents preserved.
+	if err := speculum.WriteKeyPair(existing, pubPath, priv, pub, false); !errors.Is(err, speculum.ErrFileExists) {
+		t.Fatalf("WriteKeyPair existing err = %v, want ErrFileExists", err)
+	}
+	raw, err := os.ReadFile(existing)
+	if err != nil || string(raw) != "keep-me" {
+		t.Fatalf("pre-existing file overwritten: %q err=%v", string(raw), err)
+	}
+
+	// With force, atomic replacement enforces 0600 (never inherits 0644).
+	if err := speculum.WriteKeyPair(existing, pubPath, priv, pub, true); err != nil {
+		t.Fatalf("WriteKeyPair force=true: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(existing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("forced private key mode = %o, want 0600", got)
+		}
+	}
+
+	// Relative vs absolute path aliasing must be rejected.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(cwd, filepath.Join(dir, "alias.json"))
+	if err == nil {
+		abs := filepath.Join(dir, "alias.json")
+		if err := speculum.WriteKeyPair(rel, abs, priv, pub, false); !errors.Is(err, speculum.ErrInvalidInput) {
+			t.Fatalf("WriteKeyPair rel/abs alias err = %v, want ErrInvalidInput", err)
+		}
+	}
+}
+
+func TestDuplicateAndCaseVariantJSONKeysRejected(t *testing.T) {
+	dir := t.TempDir()
+
+	dupPub := filepath.Join(dir, "dup-pub.json")
+	if err := os.WriteFile(dupPub, []byte(`{"schema":"speculum/public-key/v1","Schema":"speculum/public-key/v1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := speculum.LoadPublicKey(dupPub); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("case-variant duplicate top-level key err = %v, want ErrInvalidInput", err)
+	}
+
+	nestedDup := filepath.Join(dir, "nested-dup.json")
+	if err := os.WriteFile(nestedDup, []byte(`{"schema":"speculum/attestation-envelope/v1","payload":{"source_revision":"good","Source_Revision":"evil"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := speculum.LoadAttestation(nestedDup); !errors.Is(err, speculum.ErrInvalidInput) {
+		t.Fatalf("case-variant duplicate nested key err = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestVerifyAndCompareRejectBlankOptionalInputs(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)
+
+	privA, pubA, err := speculum.GenerateKeyPair("alpha", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubAPath := filepath.Join(dir, "a.pub.json")
+	if err := speculum.WriteKeyPair(filepath.Join(dir, "a.priv.json"), pubAPath, privA, pubA, false); err != nil {
+		t.Fatal(err)
+	}
+	artPath := filepath.Join(dir, "app.bin")
+	if err := os.WriteFile(artPath, []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recipePath := filepath.Join(dir, "recipe.txt")
+	if err := os.WriteFile(recipePath, []byte("go build\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	attA, err := speculum.AttestFile(speculum.AttestOptions{
+		Identity: privA.Identity, ArtifactPath: artPath, SourceRevision: "git:abc", RecipeFile: recipePath, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attAPath := filepath.Join(dir, "att-a.json")
+	if err := speculum.WriteAttestation(attAPath, attA, false); err != nil {
+		t.Fatal(err)
+	}
+
+	blankCases := []struct {
+		name string
+		opts speculum.VerifySingleOptions
+	}{
+		{"blank artifact", speculum.VerifySingleOptions{AttestationPath: attAPath, KeyPath: pubAPath, ArtifactPath: " "}},
+		{"blank expect-recipe-digest", speculum.VerifySingleOptions{AttestationPath: attAPath, KeyPath: pubAPath, ExpectedRecipeDigest: " "}},
+		{"blank expect-recipe-file", speculum.VerifySingleOptions{AttestationPath: attAPath, KeyPath: pubAPath, ExpectedRecipeFile: " "}},
+		{"blank expect-source", speculum.VerifySingleOptions{AttestationPath: attAPath, KeyPath: pubAPath, ExpectedSourceRevision: " "}},
+	}
+	for _, tc := range blankCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := speculum.VerifySingleFile(tc.opts)
+			if rep.Verified {
+				t.Fatalf("VerifySingleFile(%s) unexpectedly verified", tc.name)
+			}
+			if !containsReason(rep.Issues, speculum.ReasonInvalidInput) {
+				t.Fatalf("expected invalid_input in %+v", rep.Issues)
+			}
+		})
+	}
 }

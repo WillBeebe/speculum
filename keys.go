@@ -264,28 +264,26 @@ func validateTextField(name, val string, maxLen int) error {
 }
 
 func readStrictJSONFile(path string, dst any) error {
-	info, err := os.Lstat(path)
+	f, info, err := openRegularFileVerified(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%w: file not found: %s", ErrMissingData, path)
-		}
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: %s is a symlink (refusing to follow symlinks)", ErrInvalidInput, path)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: %s is not a regular file", ErrInvalidInput, path)
-	}
+	defer f.Close()
 	if info.Size() == 0 {
 		return fmt.Errorf("%w: file is empty: %s", ErrMissingData, path)
 	}
 	if info.Size() > MaxJSONFileBytes {
 		return fmt.Errorf("%w: %s exceeds max JSON size (%d bytes)", ErrInvalidInput, path, MaxJSONFileBytes)
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, MaxJSONFileBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("%w: file is empty: %s", ErrMissingData, path)
+	}
+	if int64(len(data)) > MaxJSONFileBytes {
+		return fmt.Errorf("%w: %s exceeds max JSON size (%d bytes)", ErrInvalidInput, path, MaxJSONFileBytes)
 	}
 	return decodeStrictJSON(data, dst)
 }

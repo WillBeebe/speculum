@@ -101,6 +101,9 @@ func runKeygen(args []string, stdout io.Writer) int {
 	if fs.NArg() != 0 {
 		return emitError(stdout, "keygen accepts no positional arguments.", map[string]any{"command": "keygen"})
 	}
+	if err := rejectBlankExplicitFlags(fs, "out-private", "out-public", "label"); err != nil {
+		return emitError(stdout, err.Error(), map[string]any{"command": "keygen"})
+	}
 	if strings.TrimSpace(*outPrivate) == "" || strings.TrimSpace(*outPublic) == "" {
 		return emitError(stdout, "keygen requires both --out-private and --out-public.", map[string]any{"command": "keygen"})
 	}
@@ -146,6 +149,9 @@ func runDigest(args []string, stdout io.Writer) int {
 	}
 	if fs.NArg() != 0 {
 		return emitError(stdout, "digest accepts no positional arguments.", map[string]any{"command": "digest"})
+	}
+	if err := rejectBlankExplicitFlags(fs, "file"); err != nil {
+		return emitError(stdout, err.Error(), map[string]any{"command": "digest"})
 	}
 	if strings.TrimSpace(*filePath) == "" {
 		return emitError(stdout, "digest requires --file.", map[string]any{"command": "digest"})
@@ -194,6 +200,9 @@ func runAttest(args []string, stdout io.Writer) int {
 	}
 	if fs.NArg() != 0 {
 		return emitError(stdout, "attest accepts no positional arguments.", map[string]any{"command": "attest"})
+	}
+	if err := rejectBlankExplicitFlags(fs, "key", "artifact", "artifact-name", "source-revision", "recipe-digest", "recipe-file", "recipe-note", "builder", "out"); err != nil {
+		return emitError(stdout, err.Error(), map[string]any{"command": "attest"})
 	}
 	if strings.TrimSpace(*outPath) == "" {
 		return emitError(stdout, "attest requires --out.", map[string]any{"command": "attest"})
@@ -275,6 +284,9 @@ func runVerify(args []string, stdout io.Writer) int {
 	if fs.NArg() != 0 {
 		return emitError(stdout, "verify accepts no positional arguments.", map[string]any{"command": "verify"})
 	}
+	if err := rejectBlankExplicitFlags(fs, "attestation", "key", "artifact", "expect-source", "expect-recipe-digest", "expect-recipe-file"); err != nil {
+		return emitError(stdout, err.Error(), map[string]any{"command": "verify"})
+	}
 
 	rep := speculum.VerifySingleFile(speculum.VerifySingleOptions{
 		AttestationPath:        *attPath,
@@ -331,6 +343,9 @@ func runCompare(args []string, stdout io.Writer) int {
 	}
 	if fs.NArg() != 0 {
 		return emitError(stdout, "compare accepts no positional arguments.", map[string]any{"command": "compare"})
+	}
+	if err := rejectBlankExplicitFlags(fs, "attestation-a", "key-a", "attestation-b", "key-b", "artifact-a", "artifact-b", "artifact", "expect-source", "expect-recipe-digest", "expect-recipe-file", "out"); err != nil {
+		return emitError(stdout, err.Error(), map[string]any{"command": "compare"})
 	}
 
 	comp := speculum.CompareFiles(speculum.CompareFilesOptions{
@@ -403,11 +418,39 @@ func emitReport(w io.Writer, report speculum.AgentReport, pretty bool, exitCode 
 	return exitCode
 }
 
+func rejectBlankExplicitFlags(fs *flag.FlagSet, names ...string) error {
+	want := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		want[n] = struct{}{}
+	}
+	var blankErr error
+	fs.Visit(func(f *flag.Flag) {
+		if blankErr != nil {
+			return
+		}
+		if _, ok := want[f.Name]; !ok {
+			return
+		}
+		if strings.TrimSpace(f.Value.String()) == "" {
+			blankErr = fmt.Errorf("flag --%s must not be empty or whitespace", f.Name)
+		}
+	})
+	return blankErr
+}
+
 func writeReportFile(path string, report speculum.AgentReport, pretty, force bool) error {
-	if !force {
-		if _, err := os.Stat(path); err == nil {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: refusing to write through symlink: %s", speculum.ErrInvalidInput, path)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: output path is not a regular file: %s", speculum.ErrInvalidInput, path)
+		}
+		if !force {
 			return fmt.Errorf("%w: %s", speculum.ErrFileExists, path)
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
@@ -426,24 +469,48 @@ func writeReportFile(path string, report speculum.AgentReport, pretty, force boo
 		return err
 	}
 	data = append(data, '\n')
-	flags := os.O_WRONLY | os.O_CREATE
-	if force {
-		flags |= os.O_TRUNC
-	} else {
-		flags |= os.O_EXCL
-	}
-	f, err := os.OpenFile(path, flags, 0o644)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%w: %s", speculum.ErrFileExists, path)
+	if !force {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("%w: %s", speculum.ErrFileExists, path)
+			}
+			return err
 		}
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			return err
+		}
+		return f.Close()
+	}
+	tmp, err := os.CreateTemp(dir, ".speculum-report-*")
+	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	return f.Close()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func writeUsage(w io.Writer) {

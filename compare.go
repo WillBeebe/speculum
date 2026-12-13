@@ -107,7 +107,7 @@ func VerifySingleFile(opts VerifySingleOptions) SingleVerificationReport {
 		})
 	}
 
-	if strings.TrimSpace(opts.ArtifactPath) != "" {
+	if opts.ArtifactPath != "" {
 		fc, issue := checkLocalArtifact("artifact", opts.ArtifactPath, att)
 		rep.FileCheck = &fc
 		if issue != nil {
@@ -383,6 +383,12 @@ func Compare(opts CompareOptions) ComparisonReport {
 					Code:   ReasonArtifactFileMismatch,
 					Detail: fmt.Sprintf("local artifact %s (sha256=%s, size=%d) does not match agreed attestations (sha256=%s, size=%d)", opts.SharedArtifactPath, fd.SHA256, fd.Size, attA.ArtifactSHA256, attA.ArtifactSize),
 				})
+			} else if !attestedMatch && !matchA && !matchB {
+				issues = append(issues, Issue{
+					Side:   "shared",
+					Code:   ReasonArtifactFileMismatch,
+					Detail: fmt.Sprintf("local artifact %s (sha256=%s, size=%d) matches neither attestation A (%s) nor attestation B (%s)", opts.SharedArtifactPath, fd.SHA256, fd.Size, attA.ArtifactSHA256, attB.ArtifactSHA256),
+				})
 			}
 		}
 	} else {
@@ -615,7 +621,7 @@ func fileMatchDetail(sideLabel string, matched bool) string {
 }
 
 func resolveOptionalRecipeDigest(digest, file string) (string, error) {
-	if strings.TrimSpace(digest) == "" && strings.TrimSpace(file) == "" {
+	if digest == "" && file == "" {
 		return "", nil
 	}
 	return resolveRecipeDigest(digest, file)

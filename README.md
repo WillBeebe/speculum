@@ -182,10 +182,6 @@ report := speculum.Compare(speculum.CompareOptions{
   - *Implemented today*: All CLI commands emit Legatus-compatible `agent-report/v1` JSON (`ok` / `attention` / `error`), so `speculum compare --out` integrates directly with `legatus render` and `legatus validate`.
   - *Planned next*: Wire `speculum attest` and `speculum compare` into Nectere independent witness workflows (`nex_work_report` + `nex_witness_review`) so two isolated swarm workers must independently reproduce a binary before an `Accord` gate permits public release.
 
-## Ecosystem
-
-Run `go run ./cmd/speculum demo` to print a local example report for [Legatus](https://github.com/WillBeebe/legatus). See the [ecosystem plan](https://github.com/WillBeebe/legatus/blob/main/docs/roadmap.md) for the next integration milestones.
-
 ## Verify a Nexum handoff
 
 The [handoff example](examples/handoff/README.md) checks a signed Nexum result and the bytes of its local artifact. It runs in its own module.
@@ -194,3 +190,9 @@ The [handoff example](examples/handoff/README.md) checks a signed Nexum result a
 cd examples/handoff
 go run ./cmd/handoff demo
 ```
+
+## Ecosystem
+
+Run `go run ./cmd/speculum demo` to print an example report for [Legatus](https://github.com/WillBeebe/legatus).
+
+The [Nexum ecosystem roadmap](https://github.com/WillBeebe/nexum/blob/main/docs/ECOSYSTEM_ROADMAP.md) covers signed agreements, encrypted calls with [Comlink](https://github.com/WillBeebe/comlink-client), and coordinated work with [Nectere](https://github.com/WillBeebe/nectere).
