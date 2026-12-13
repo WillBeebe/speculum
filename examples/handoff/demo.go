@@ -559,6 +559,16 @@ func ExportSampleToDir(outDir string) (SampleExport, error) {
 }
 
 func writeFileExclusiveOrOverwrite(path string, data []byte) error {
+	if linfo, err := os.Lstat(path); err == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to overwrite symlink %q", filepath.Clean(path))
+		}
+		if !linfo.Mode().IsRegular() {
+			return fmt.Errorf("refusing to overwrite non-regular file %q", filepath.Clean(path))
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".handoff-tmp-*")
 	if err != nil {
@@ -572,10 +582,6 @@ func writeFileExclusiveOrOverwrite(path string, data []byte) error {
 		}
 	}()
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
 		_ = tmp.Close()
 		return err
 	}

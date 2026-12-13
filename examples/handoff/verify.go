@@ -13,9 +13,12 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 )
+
+const maxJSONNestingDepth = 64
 
 // VerifyFiles reads a bounded JSON nex.TaskHandoff file and streams a bounded
 // local artifact file from disk, verifies the handoff cryptographically using
@@ -330,6 +333,13 @@ func validateSlotName(slot string) error {
 }
 
 func decodeStrictTaskHandoff(data []byte) (nex.TaskHandoff, *VerificationError) {
+	if !utf8.Valid(data) {
+		return nex.TaskHandoff{}, &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: "handoff JSON input contains invalid UTF-8",
+		}
+	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
 		return nex.TaskHandoff{}, &VerificationError{
@@ -344,6 +354,9 @@ func decodeStrictTaskHandoff(data []byte) (nex.TaskHandoff, *VerificationError) 
 			Kind:   ErrInvalidJSON,
 			Detail: "handoff JSON root value must be an object",
 		}
+	}
+	if vErr := validateStrictJSONStructure(trimmed, maxJSONNestingDepth); vErr != nil {
+		return nex.TaskHandoff{}, vErr
 	}
 
 	var h nex.TaskHandoff
@@ -395,6 +408,162 @@ func decodeStrictTaskHandoff(data []byte) (nex.TaskHandoff, *VerificationError) 
 	return h, nil
 }
 
+// validateStrictJSONStructure walks the JSON token stream to bound nesting
+// depth, reject exact or case-variant duplicate object keys (which Go's
+// encoding/json matches case-insensitively), and reject trailing tokens.
+func validateStrictJSONStructure(data []byte, maxDepth int) *VerificationError {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+
+	tok, err := dec.Token()
+	if err != nil {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: fmt.Sprintf("parse JSON root: %v", err),
+			Cause:  err,
+		}
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: "handoff JSON root value must be an object",
+		}
+	}
+	if vErr := walkJSONObject(dec, 1, maxDepth); vErr != nil {
+		return vErr
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return &VerificationError{
+				Code:   ReasonTrailingJSON,
+				Kind:   ErrTrailingJSON,
+				Detail: "unexpected trailing JSON value after TaskHandoff object",
+			}
+		}
+		return &VerificationError{
+			Code:   ReasonTrailingJSON,
+			Kind:   ErrTrailingJSON,
+			Detail: fmt.Sprintf("unexpected trailing data after TaskHandoff object: %v", err),
+			Cause:  err,
+		}
+	}
+	return nil
+}
+
+func walkJSONValue(dec *json.Decoder, depth, maxDepth int) *VerificationError {
+	tok, err := dec.Token()
+	if err != nil {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: fmt.Sprintf("parse JSON value: %v", err),
+			Cause:  err,
+		}
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	if depth+1 > maxDepth {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: fmt.Sprintf("JSON nesting depth exceeds maximum %d", maxDepth),
+		}
+	}
+	switch delim {
+	case '{':
+		return walkJSONObject(dec, depth+1, maxDepth)
+	case '[':
+		return walkJSONArray(dec, depth+1, maxDepth)
+	default:
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: fmt.Sprintf("unexpected JSON delimiter %q", delim),
+		}
+	}
+}
+
+func walkJSONObject(dec *json.Decoder, depth, maxDepth int) *VerificationError {
+	seen := make(map[string]string)
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return &VerificationError{
+				Code:   ReasonInvalidJSON,
+				Kind:   ErrInvalidJSON,
+				Detail: fmt.Sprintf("parse JSON object key: %v", err),
+				Cause:  err,
+			}
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return &VerificationError{
+				Code:   ReasonInvalidJSON,
+				Kind:   ErrInvalidJSON,
+				Detail: "expected string key in JSON object",
+			}
+		}
+		norm := strings.ToLower(key)
+		if prev, dup := seen[norm]; dup {
+			return &VerificationError{
+				Code:   ReasonInvalidJSON,
+				Kind:   ErrInvalidJSON,
+				Detail: fmt.Sprintf("duplicate or case-colliding JSON object key %q (conflicts with %q)", key, prev),
+			}
+		}
+		seen[norm] = key
+		if vErr := walkJSONValue(dec, depth, maxDepth); vErr != nil {
+			return vErr
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: fmt.Sprintf("unterminated JSON object: %v", err),
+			Cause:  err,
+		}
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: "expected closing '}' for JSON object",
+		}
+	}
+	return nil
+}
+
+func walkJSONArray(dec *json.Decoder, depth, maxDepth int) *VerificationError {
+	for dec.More() {
+		if vErr := walkJSONValue(dec, depth, maxDepth); vErr != nil {
+			return vErr
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: fmt.Sprintf("unterminated JSON array: %v", err),
+			Cause:  err,
+		}
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != ']' {
+		return &VerificationError{
+			Code:   ReasonInvalidJSON,
+			Kind:   ErrInvalidJSON,
+			Detail: "expected closing ']' for JSON array",
+		}
+	}
+	return nil
+}
+
 func selectUniqueSlot(artifacts []nex.TaskArtifact, chosenSlot string) (nex.TaskArtifact, *VerificationError) {
 	var matched nex.TaskArtifact
 	matches := 0
@@ -440,20 +609,31 @@ func collectSlotNames(artifacts []nex.TaskArtifact) []string {
 }
 
 func openRegularFile(path string) (*os.File, os.FileInfo, error) {
+	clean := filepath.Clean(path)
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return nil, nil, fmt.Errorf("path %q is a symlink; refusing to follow untrusted symlinks", clean)
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("path %q is not a regular file (mode %s)", clean, linfo.Mode().Type())
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	info, err := f.Stat()
+	finfo, err := f.Stat()
 	if err != nil {
 		f.Close()
 		return nil, nil, err
 	}
-	if !info.Mode().IsRegular() {
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
 		f.Close()
-		return nil, nil, fmt.Errorf("path %q is not a regular file (mode %s)", filepath.Clean(path), info.Mode().Type())
+		return nil, nil, fmt.Errorf("path %q changed during open or is not a regular file", clean)
 	}
-	return f, info, nil
+	return f, finfo, nil
 }
 
 func readBoundedRegularFile(path string, maxBytes int64) ([]byte, *VerificationError) {

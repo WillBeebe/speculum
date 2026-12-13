@@ -123,13 +123,32 @@ func SameSigner(a, b nex.Public) bool {
 
 // WriteKeyPair writes privPath (mode 0600) and pubPath (mode 0644), creating
 // parent directories if needed and refusing to overwrite existing files unless
-// force is true.
+// force is true. Symlinks and aliased private/public paths are always rejected.
 func WriteKeyPair(privPath, pubPath string, priv PrivateKeyFile, pub PublicKeyFile, force bool) error {
 	if strings.TrimSpace(privPath) == "" || strings.TrimSpace(pubPath) == "" {
 		return fmt.Errorf("%w: private and public key output paths are required", ErrMissingData)
 	}
-	if filepath.Clean(privPath) == filepath.Clean(pubPath) {
+	absPriv, err := filepath.Abs(privPath)
+	if err != nil {
+		return fmt.Errorf("%w: resolve private key path: %v", ErrInvalidInput, err)
+	}
+	absPub, err := filepath.Abs(pubPath)
+	if err != nil {
+		return fmt.Errorf("%w: resolve public key path: %v", ErrInvalidInput, err)
+	}
+	if absPriv == absPub {
 		return fmt.Errorf("%w: private and public key paths must be distinct", ErrInvalidInput)
+	}
+	if err := checkOutputPathSafety(privPath, force); err != nil {
+		return err
+	}
+	if err := checkOutputPathSafety(pubPath, force); err != nil {
+		return err
+	}
+	if infoPriv, errP := os.Lstat(privPath); errP == nil {
+		if infoPub, errU := os.Lstat(pubPath); errU == nil && os.SameFile(infoPriv, infoPub) {
+			return fmt.Errorf("%w: private and public key paths refer to the same file", ErrInvalidInput)
+		}
 	}
 	derived, err := ValidatePrivateKey(priv.Identity)
 	if err != nil {
@@ -153,15 +172,6 @@ func WriteKeyPair(privPath, pubPath string, priv PrivateKeyFile, pub PublicKeyFi
 		return err
 	}
 	pubBytes = append(pubBytes, '\n')
-
-	if !force {
-		if _, err := os.Stat(privPath); err == nil {
-			return fmt.Errorf("%w: %s", ErrFileExists, privPath)
-		}
-		if _, err := os.Stat(pubPath); err == nil {
-			return fmt.Errorf("%w: %s", ErrFileExists, pubPath)
-		}
-	}
 
 	if err := writeFileSafe(privPath, privBytes, 0o600, force); err != nil {
 		return err
@@ -254,12 +264,15 @@ func validateTextField(name, val string, maxLen int) error {
 }
 
 func readStrictJSONFile(path string, dst any) error {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%w: file not found: %s", ErrMissingData, path)
 		}
 		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s is a symlink (refusing to follow symlinks)", ErrInvalidInput, path)
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: %s is not a regular file", ErrInvalidInput, path)
@@ -278,6 +291,9 @@ func readStrictJSONFile(path string, dst any) error {
 }
 
 func decodeStrictJSON(data []byte, dst any) error {
+	if err := rejectDuplicateJSONKeys(data); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
@@ -290,11 +306,90 @@ func decodeStrictJSON(data []byte, dst any) error {
 	return nil
 }
 
-func writeFileSafe(path string, data []byte, perm os.FileMode, force bool) error {
-	if !force {
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("%w: %s", ErrFileExists, path)
+// rejectDuplicateJSONKeys rejects duplicate or case-variant JSON object keys
+// at any nesting depth so encoding/json's case-insensitive matching cannot let
+// a later key silently override an earlier field.
+func rejectDuplicateJSONKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := walkJSONValue(dec); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("%w: trailing data after JSON value", ErrInvalidInput)
+	}
+	return nil
+}
+
+func walkJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]string)
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			}
+			key, ok := kTok.(string)
+			if !ok {
+				return fmt.Errorf("%w: non-string JSON object key", ErrInvalidInput)
+			}
+			lower := strings.ToLower(key)
+			if prev, exists := seen[lower]; exists {
+				return fmt.Errorf("%w: duplicate or case-variant JSON key %q (conflicts with %q)", ErrInvalidInput, key, prev)
+			}
+			seen[lower] = key
+			if err := walkJSONValue(dec); err != nil {
+				return err
+			}
 		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+	case '[':
+		for dec.More() {
+			if err := walkJSONValue(dec); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+	}
+	return nil
+}
+
+func checkOutputPathSafety(path string, force bool) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: refusing to write through symlink: %s", ErrInvalidInput, path)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: output path is not a regular file: %s", ErrInvalidInput, path)
+	}
+	if !force {
+		return fmt.Errorf("%w: %s", ErrFileExists, path)
+	}
+	return nil
+}
+
+func writeFileSafe(path string, data []byte, perm os.FileMode, force bool) error {
+	if err := checkOutputPathSafety(path, force); err != nil {
+		return err
 	}
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
@@ -302,26 +397,58 @@ func writeFileSafe(path string, data []byte, perm os.FileMode, force bool) error
 			return err
 		}
 	}
-	flags := os.O_WRONLY | os.O_CREATE
-	if force {
-		flags |= os.O_TRUNC
-	} else {
-		flags |= os.O_EXCL
-	}
-	f, err := os.OpenFile(path, flags, perm)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%w: %s", ErrFileExists, path)
+	if !force {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("%w: %s", ErrFileExists, path)
+			}
+			return err
 		}
+		if err := f.Chmod(perm); err != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			return err
+		}
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			return err
+		}
+		return f.Close()
+	}
+
+	// When force is true, write to an exclusive 0600 temp file in the target
+	// directory and atomically rename so we never write private material into
+	// a pre-existing 0644 file or follow a symlink.
+	tmp, err := os.CreateTemp(dir, ".speculum-tmp-*")
+	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	if err := f.Chmod(perm); err != nil {
-		_ = f.Close()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	return f.Close()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := checkOutputPathSafety(path, true); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

@@ -136,6 +136,12 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "verify: missing required flag(s): %s\n", strings.Join(missing, ", "))
 		return exitUsage
 	}
+	if strings.TrimSpace(outPath) != "" {
+		if sameTargetPath(outPath, handoffPath) || sameTargetPath(outPath, artifactPath) {
+			fmt.Fprintln(stderr, "verify: --out path must not alias --handoff or --artifact input paths")
+			return exitUsage
+		}
+	}
 
 	report, verifyErr := handoff.VerifyFiles(handoff.VerifyRequest{
 		HandoffPath:        handoffPath,
@@ -236,8 +242,19 @@ func writeJSONOutput(v any, outPath string, stdout io.Writer) error {
 		return err
 	}
 
+	if linfo, err := os.Lstat(outPath); err == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write through symlink %q", filepath.Clean(outPath))
+		}
+		if !linfo.Mode().IsRegular() {
+			return fmt.Errorf("refusing to overwrite non-regular file %q", filepath.Clean(outPath))
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
 	dir := filepath.Dir(outPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".handoff-report-*")
@@ -255,10 +272,6 @@ func writeJSONOutput(v any, outPath string, stdout io.Writer) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return err
-	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -267,4 +280,18 @@ func writeJSONOutput(v any, outPath string, stdout io.Writer) error {
 	}
 	cleanup = false
 	return nil
+}
+
+func sameTargetPath(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB) {
+		return true
+	}
+	infoA, errA := os.Lstat(a)
+	infoB, errB := os.Lstat(b)
+	if errA == nil && errB == nil && os.SameFile(infoA, infoB) {
+		return true
+	}
+	return false
 }
