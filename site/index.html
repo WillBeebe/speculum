@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f8f9fc" media="(prefers-color-scheme: light)">
+<title>Speculum — Two builders, one byte-identical answer</title>
+<meta name="description" content="Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.">
+<link rel="canonical" href="https://speculum.fyi/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://speculum.fyi/">
+<meta property="og:title" content="Speculum — Two builders, one byte-identical answer">
+<meta property="og:description" content="Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.">
+<meta property="og:image" content="https://speculum.fyi/favicon.png">
+<meta name="twitter:card" content="summary">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="icon" type="image/png" href="./favicon.png" sizes="128x128">
+<link rel="icon" href="./favicon.ico" sizes="any">
+<link rel="stylesheet" href="./style.css">
+<script src="./site.js" defer></script>
+</head>
+<body>
+<div class="site" data-page="lead" data-name="Speculum" data-default="verdict" style="--accent-l:#0b6672;--accent-d:#8fe0ea;--second-l:#5842b8;--second-d:#b6a4ff">
+<a href="#main" class="skip">Skip to content</a>
+<header><div class="wrap top">
+<a class="brand" href="#reproduction" aria-label="Speculum home">
+<svg aria-hidden="true" width="34" height="34" viewBox="0 0 36 36" fill="none" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round"><path class="mk-a" d="M14.5 8v20L4 18Z"/><path class="mk-b" d="M21.5 8v20L32 18Z"/></svg>speculum</a>
+<nav class="primary" aria-label="Speculum">
+  <a href="#reproduction">Reproduction</a><a href="#inspector">Inspector</a><a href="#guide">Guide</a>
+</nav>
+<nav class="network" aria-label="Ecosystem"><a href="https://catena.fyi/" target="_blank" rel="noopener">Catena ↗</a><a href="https://nexum.fyi/" target="_blank" rel="noopener">Nexum ↗</a><a href="https://comlink.fyi/" target="_blank" rel="noopener">Comlink ↗</a><a href="https://nectere.fyi/" target="_blank" rel="noopener">Nectere ↗</a><a href="https://github.com/WillBeebe/speculum" target="_blank" rel="noopener">GitHub ↗</a></nav>
+<a class="action" data-brief href="./agents.md"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="7" width="11" height="11" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h8a1 1 0 0 1 1 1v1"/></svg>Copy setup brief</a>
+</div></header>
+<div class="wrap shell">
+<div role="status" class="copy-status"></div>
+<textarea id="agent-instructions" class="brief-field" hidden readonly aria-label="Setup brief"># Try Speculum locally
+
+Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.
+
+- Source: https://github.com/WillBeebe/speculum
+- Website: https://speculum.fyi/
+- Collection: https://catena.fyi (Catena, infrastructure for verifiable multi-agent cooperation)
+
+## Get Speculum
+
+Use Git and Go 1.26 or newer.
+
+```sh
+git clone https://github.com/WillBeebe/speculum.git
+cd speculum
+```
+
+## Run the demo
+
+The demo creates temporary identities, a recipe and artifacts, runs its checks, deletes its temporary directory and prints one `agent-report/v1` object.
+
+```sh
+go run ./cmd/speculum demo
+```
+
+## Compare two builds
+
+After two builders attest their own binaries, compare both attestations and both files against pinned public keys. Expect exit 0 and a verdict of `reproduced`. The README walks through key generation and attestation.
+
+This step needs two keys and two attested builds. The walkthrough creates them: https://github.com/WillBeebe/speculum#realistic-reproducible-go-build-walkthrough
+
+```sh
+go run ./cmd/speculum compare \
+  --attestation-a "$WORK/attest-a.json" --key-a "$WORK/builder-a.public.json" \
+  --attestation-b "$WORK/attest-b.json" --key-b "$WORK/builder-b.public.json" \
+  --artifact-a "$WORK/speculum-a" --artifact-b "$WORK/speculum-b" \
+  --require-files --expect-source "$SRC_REV" \
+  --expect-recipe-file "$WORK/recipe.txt" --pretty
+```
+
+## Limits
+
+Speculum never executes commands, shell scripts or build tools. Pin each builder’s public key out of band before relying on a comparison.
+</textarea>
+<noscript><p>Read the walkthrough below or <a href="./agents.md">open the setup brief</a>. The interactive checks need JavaScript.</p></noscript>
+<main id="main" tabindex="-1">
+<section class="view" id="reproduction" aria-label="Reproduction">
+  <div class="eyebrow lead">Go library &amp; CLI &nbsp; / &nbsp; Experimental</div>
+  <h1 tabindex="-1">Two builders. One byte-identical answer.</h1>
+  <p class="deck">Speculum compares two independently signed builds of the same source and recipe. It tells a real mismatch apart from evidence it cannot verify, and it never runs a build itself.</p>
+  <div class="panel">
+    <div class="bar between">
+      <span><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true"><path d="M5 6v8m2 0h3q5 0 5-5V6"/><circle cx="5" cy="4" r="2"/><circle cx="15" cy="4" r="2"/><circle cx="5" cy="16" r="2"/></svg>Compare two builds</span>
+      <span class="sub">speculum <span class="path">/ compare</span></span>
+    </div>
+    <div class="map" data-active="verdict">
+      <svg class="lines" viewBox="0 0 1000 320" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+<g class="branch c-accent" data-branch="a">
+<path d="M 0 160 C 156 120 185 98 378 58 M 622 58 C 815 18 844 200 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 124 185 94 378 58 M 622 58 C 815 22 844 196 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 128 185 90 378 58 M 622 58 C 815 26 844 192 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 132 185 86 378 58 M 622 58 C 815 30 844 188 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 136 185 82 378 58 M 622 58 C 815 34 844 184 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 140 185 78 378 58 M 622 58 C 815 38 844 180 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 144 185 74 378 58 M 622 58 C 815 42 844 176 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 148 185 70 378 58 M 622 58 C 815 46 844 172 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 152 185 66 378 58 M 622 58 C 815 50 844 168 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 156 185 62 378 58 M 622 58 C 815 54 844 164 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 160 185 58 378 58 M 622 58 C 815 58 844 160 1000 160" stroke-opacity=".82"/>
+<path d="M 0 160 C 156 164 185 54 378 58 M 622 58 C 815 62 844 156 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 168 185 50 378 58 M 622 58 C 815 66 844 152 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 172 185 46 378 58 M 622 58 C 815 70 844 148 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 176 185 42 378 58 M 622 58 C 815 74 844 144 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 180 185 38 378 58 M 622 58 C 815 78 844 140 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 184 185 34 378 58 M 622 58 C 815 82 844 136 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 188 185 30 378 58 M 622 58 C 815 86 844 132 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 192 185 26 378 58 M 622 58 C 815 90 844 128 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 196 185 22 378 58 M 622 58 C 815 94 844 124 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 200 185 18 378 58 M 622 58 C 815 98 844 120 1000 160" stroke-opacity=".28"/>
+</g>
+<g class="branch c-mint" data-branch="b">
+<path d="M 0 160 C 156 120 185 200 378 160 M 622 160 C 815 120 844 200 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 124 185 196 378 160 M 622 160 C 815 124 844 196 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 128 185 192 378 160 M 622 160 C 815 128 844 192 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 132 185 188 378 160 M 622 160 C 815 132 844 188 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 136 185 184 378 160 M 622 160 C 815 136 844 184 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 140 185 180 378 160 M 622 160 C 815 140 844 180 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 144 185 176 378 160 M 622 160 C 815 144 844 176 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 148 185 172 378 160 M 622 160 C 815 148 844 172 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 152 185 168 378 160 M 622 160 C 815 152 844 168 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 156 185 164 378 160 M 622 160 C 815 156 844 164 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 160 185 160 378 160 M 622 160 C 815 160 844 160 1000 160" stroke-opacity=".82"/>
+<path d="M 0 160 C 156 164 185 156 378 160 M 622 160 C 815 164 844 156 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 168 185 152 378 160 M 622 160 C 815 168 844 152 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 172 185 148 378 160 M 622 160 C 815 172 844 148 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 176 185 144 378 160 M 622 160 C 815 176 844 144 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 180 185 140 378 160 M 622 160 C 815 180 844 140 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 184 185 136 378 160 M 622 160 C 815 184 844 136 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 188 185 132 378 160 M 622 160 C 815 188 844 132 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 192 185 128 378 160 M 622 160 C 815 192 844 128 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 196 185 124 378 160 M 622 160 C 815 196 844 124 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 200 185 120 378 160 M 622 160 C 815 200 844 120 1000 160" stroke-opacity=".28"/>
+</g>
+<g class="branch c-second" data-branch="bytes">
+<path d="M 0 160 C 156 120 185 302 378 262 M 622 262 C 815 222 844 200 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 124 185 298 378 262 M 622 262 C 815 226 844 196 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 128 185 294 378 262 M 622 262 C 815 230 844 192 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 132 185 290 378 262 M 622 262 C 815 234 844 188 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 136 185 286 378 262 M 622 262 C 815 238 844 184 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 140 185 282 378 262 M 622 262 C 815 242 844 180 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 144 185 278 378 262 M 622 262 C 815 246 844 176 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 148 185 274 378 262 M 622 262 C 815 250 844 172 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 152 185 270 378 262 M 622 262 C 815 254 844 168 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 156 185 266 378 262 M 622 262 C 815 258 844 164 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 160 185 262 378 262 M 622 262 C 815 262 844 160 1000 160" stroke-opacity=".82"/>
+<path d="M 0 160 C 156 164 185 258 378 262 M 622 262 C 815 266 844 156 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 168 185 254 378 262 M 622 262 C 815 270 844 152 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 172 185 250 378 262 M 622 262 C 815 274 844 148 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 176 185 246 378 262 M 622 262 C 815 278 844 144 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 180 185 242 378 262 M 622 262 C 815 282 844 140 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 184 185 238 378 262 M 622 262 C 815 286 844 136 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 188 185 234 378 262 M 622 262 C 815 290 844 132 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 192 185 230 378 262 M 622 262 C 815 294 844 128 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 196 185 226 378 262 M 622 262 C 815 298 844 124 1000 160" stroke-opacity=".28"/>
+<path d="M 0 160 C 156 200 185 222 378 262 M 622 262 C 815 302 844 120 1000 160" stroke-opacity=".28"/>
+</g>
+</svg>
+      <a href="#reproduction/recipe" class="hub start t-accent" data-node="recipe">
+        <span class="emblem"><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M8 3h11l6 6v20H8zM19 3v6h6M12 16h9M12 21h9"/></svg></span>
+        <span class="name">Source + recipe<small>Pinned</small></span></a>
+      <div class="checks"><a href="#reproduction/a" data-node="a" class="t-ok"><svg class="badge" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Builder A<small>Attested</small></span></a><a href="#reproduction/b" data-node="b" class="t-ok"><svg class="badge" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Builder B<small>Attested</small></span></a><a href="#reproduction/bytes" data-node="bytes" class="t-ok"><svg class="badge" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Byte compare<small>Identical</small></span></a></div>
+      <a href="#reproduction/verdict" class="hub end t-ok" data-node="verdict">
+        <span class="emblem"><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M16 3v26" stroke-dasharray="3 3"/><path d="M12 8v16L3 16zM20 8v16l9-8z"/></svg></span>
+        <span class="name">Verdict<small>reproduced</small></span></a>
+    </div>
+    <div class="outcome between"><div role="status"><p data-caption="recipe"><strong>One source revision, one recipe.</strong> Both builders commit to the same source revision and the same recipe digest before they build.</p><p data-caption="a"><strong>Builder A signs its own artifact.</strong> A hashes its local binary and signs an attestation for the source revision and recipe.</p><p data-caption="b"><strong>Builder B signs separately.</strong> B must be a different signer. One signing key under two names is unverifiable.</p><p data-caption="bytes"><strong>The files match their attestations and each other.</strong> With both files supplied, Speculum checks each against its attestation, then compares them byte for byte.</p><p data-caption="verdict" class="is-default"><strong>Reproduced.</strong> Two distinct, separately pinned signers attested matching artifacts for the same source and recipe.</p></div>
+      <a class="more inspect-link" href="#inspector/verdict">Inspect evidence →</a>
+    </div>
+  </div>
+  <div class="foot between"><a href="https://github.com/WillBeebe/speculum/tree/main/examples/handoff" target="_blank" rel="noopener">View the handoff example ↗</a><a href="#guide">Run it locally →</a></div>
+  <div class="features"><div><h3>Three verdicts, kept apart</h3><p><code>reproduced</code>, <code>signed_mismatch</code> and <code>unverifiable</code> have separate exit codes. A broken signature never looks like a build difference.</p></div><div><h3>It hashes. It never builds.</h3><p>Speculum imports no <code>os/exec</code>. It hashes local files, signs attestations and verifies pinned signatures.</p></div><div><h3>Keys pinned out of band</h3><p>The verifier pins each builder’s public key separately. One signer attesting twice is unverifiable.</p></div></div>
+</section>
+
+<section class="view" id="inspector" aria-label="Inspector">
+  <h1 tabindex="-1">Inspect the comparison.</h1>
+  <p class="deck">See what each builder signed and how the verdict was reached. Change a byte in the recipe to see why both builders must hash the same one.</p>
+  <div class="panel">
+    <div class="bar between"><span class="eyebrow">Compare two builds</span><span class="sub">Example records · walkthrough</span></div>
+    <div class="split">
+      <nav class="timeline interactive" aria-label="Evidence records"><a href="#inspector/recipe" data-step="recipe"><i></i><span>Source + recipe<small>Pinned</small></span></a><a href="#inspector/a" data-step="a"><i></i><span>Builder A<small>Attested</small></span></a><a href="#inspector/b" data-step="b"><i></i><span>Builder B<small>Attested</small></span></a><a href="#inspector/bytes" data-step="bytes"><i></i><span>Byte compare<small>Identical</small></span></a><a href="#inspector/verdict" data-step="verdict"><i></i><span>Verdict<small>reproduced</small></span></a></nav>
+      <div class="reading">
+        <div aria-live="polite">
+        <article data-record="recipe" class="t-accent">
+          <div class="between"><span class="eyebrow">Record 01 / 05</span>
+            <span class="status">Pinned</span></div>
+          <h2>One source revision, one recipe</h2><p>Speculum hashes the recipe file and never executes it. Building happens outside Speculum. The verifier pins each builder’s public key separately and out of band.</p>
+          <dl><dt>Command</dt><dd>speculum attest --recipe-file</dd><dt>Executes commands</dt><dd>Never</dd></dl>
+          
+          <div class="artifact" data-size="85" data-digest="50a3f6e3e36f72f32a6abb00145e35751de35504ed0b6e3cd65314210419a5ae">
+            <label for="bytes-speculum-recipe">Output · recipe</label>
+            <textarea id="bytes-speculum-recipe" rows="3" spellcheck="false" maxlength="2048">CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags=&quot;-buildid=&quot; ./cmd/speculum
+</textarea>
+            <div class="hash">SHA-256 · 85 bytes <code>50a3f6e3e36f72f32a6abb00145e35751de35504ed0b6e3cd65314210419a5ae</code></div>
+            <div class="check actions interactive">
+              <button class="small" type="button" data-check>Check bytes</button>
+              <button class="plain" type="button" data-reset>Reset</button>
+              <span role="status"></span>
+            </div>
+          </div>
+        </article>
+        <article data-record="a" class="t-ok">
+          <div class="between"><span class="eyebrow">Record 02 / 05</span>
+            <span class="status">Attested</span></div>
+          <h2>Builder A signs its own artifact</h2><p>Builder A hashes its local file and signs a Nexum packet with its own Ed25519 identity. The attestation names the artifact digest, the source revision and the recipe digest.</p>
+          <dl><dt>Go API</dt><dd>speculum.AttestFile</dd><dt>Signer</dt><dd>builder-a</dd></dl>
+          
+        </article>
+        <article data-record="b" class="t-ok">
+          <div class="between"><span class="eyebrow">Record 03 / 05</span>
+            <span class="status">Attested</span></div>
+          <h2>Builder B signs separately</h2><p>Builder B attests its own build with a separate identity. If both attestations come from one signing key, the comparison is unverifiable, even when the encryption keys differ.</p>
+          <dl><dt>Go API</dt><dd>speculum.AttestFile</dd><dt>Same signer</dt><dd>unverifiable</dd></dl>
+          
+        </article>
+        <article data-record="bytes" class="t-ok">
+          <div class="between"><span class="eyebrow">Record 04 / 05</span>
+            <span class="status">Identical</span></div>
+          <h2>The files match their attestations and each other</h2><p>Each file must match its own signed digest. If two valid attestations disagree, the verdict is <code>signed_mismatch</code> and the report gives the first differing byte offset.</p>
+          <dl><dt>Command</dt><dd>speculum compare --require-files</dd><dt>On a mismatch</dt><dd>first_diff_offset</dd></dl>
+          
+        </article>
+        <article data-record="verdict" class="t-ok">
+          <div class="between"><span class="eyebrow">Record 05 / 05</span>
+            <span class="status">reproduced</span></div>
+          <h2>Reproduced</h2><p>The command exits 0 with status <code>ok</code>. A signed mismatch exits 2 with status <code>attention</code>. Anything Speculum cannot verify exits 1 with status <code>error</code>.</p>
+          <dl><dt>Result</dt><dd>exit 0 · ok</dd><dt>Other verdicts</dt><dd>signed_mismatch · unverifiable</dd></dl>
+          
+        </article></div>
+        <p class="hint byte-help">Your browser checks the size and SHA-256 digest of the example bytes locally. Run the CLI to verify signatures and compare real files.</p>
+        <div class="between actions interactive"><a class="see-node" href="#reproduction">← View in reproduction</a><a class="more next" href="#inspector/b">Next record →</a></div>
+      </div>
+    </div>
+  </div>
+  <div class="notes"><details><summary>What does the demo check?</summary><p>One positive reproduction, one signed mismatch with a byte offset, and six unverifiable cases: same signer, wrong source revision, wrong recipe digest, tampered attestation, missing data and a local file that does not match its attestation.</p></details><details><summary>What does a match not prove?</summary><p>Speculum proves identity separation, agreement on source and recipe, and byte equality. It cannot prove the builders ran on separate machines or clean toolchains, because it never executes anything.</p></details><details><summary>Where does Speculum fit?</summary><p>Testis binds Speculum attestations to one reproduction request. Nectere uses Speculum for signed reproducible build replies and for compute evidence envelopes. For Nexum v3.4.0 it verified paired builds of <code>nex</code>, <code>comlink</code> and <code>dag-ctl</code>.</p></details><details><summary>What are the limits?</summary><p>Comparisons are pairwise. Artifacts are single files. Private keys are owner-only JSON files on disk, and there is no key discovery, rotation or revocation in this milestone.</p></details></div>
+</section>
+
+<section class="view" id="guide" aria-label="Guide">
+  <div class="opening">
+    <div>
+      <div class="eyebrow">Speculum &nbsp; / &nbsp; Quick start</div>
+      <h1 tabindex="-1">Your first<br><em>reproduction.</em></h1>
+      <p class="deck">Run the offline demo. Then build the same binary twice and compare the two results with fresh identities.</p>
+    </div>
+    <svg viewBox="0 0 512 320" aria-hidden="true" class="engraving" fill="none" stroke="currentColor" stroke-width="1">
+<g class="e-a">
+<polygon points="182.0,18.0 305.0,231.0 59.0,231.0"/>
+<polygon points="185.6,23.0 298.8,231.6 61.6,225.4"/>
+<polygon points="188.9,28.2 292.7,231.9 64.4,219.9"/>
+<polygon points="192.0,33.4 286.7,231.9 67.4,214.7"/>
+<polygon points="194.8,38.7 280.7,231.7 70.5,209.6"/>
+<polygon points="197.3,44.0 274.8,231.2 73.9,204.8"/>
+<polygon points="199.5,49.4 269.0,230.5 77.4,200.1"/>
+<polygon points="201.5,54.8 263.4,229.5 81.1,195.7"/>
+<polygon points="203.2,60.2 257.8,228.3 85.0,191.5"/>
+<polygon points="204.6,65.7 252.4,226.8 89.0,187.5"/>
+<polygon points="205.8,71.1 247.1,225.1 93.1,183.8"/>
+<polygon points="206.7,76.6 241.9,223.1 97.4,180.3"/>
+<polygon points="207.3,82.0 236.9,220.9 101.8,177.0"/>
+<polygon points="207.7,87.4 232.0,218.6 106.3,174.0"/>
+<polygon points="207.8,92.8 227.3,216.0 110.9,171.3"/>
+<polygon points="207.6,98.1 222.8,213.2 115.6,168.7"/>
+<polygon points="207.2,103.4 218.4,210.2 120.3,166.5"/>
+<polygon points="206.5,108.6 214.3,207.0 125.2,164.5"/>
+<polygon points="205.6,113.7 210.3,203.6 130.1,162.7"/>
+<polygon points="204.4,118.7 206.6,200.1 135.0,161.2"/>
+<polygon points="203.0,123.6 203.0,196.4 140.0,160.0"/>
+<polygon points="201.3,128.5 199.7,192.5 145.0,159.0"/>
+</g>
+<g class="e-b">
+<polygon points="330.0,302.0 207.0,89.0 453.0,89.0"/>
+<polygon points="333.6,297.0 209.6,94.6 446.8,88.4"/>
+<polygon points="336.9,291.8 212.4,100.1 440.7,88.1"/>
+<polygon points="340.0,286.6 215.4,105.3 434.7,88.1"/>
+<polygon points="342.8,281.3 218.5,110.4 428.7,88.3"/>
+<polygon points="345.3,276.0 221.9,115.2 422.8,88.8"/>
+<polygon points="347.5,270.6 225.4,119.9 417.0,89.5"/>
+<polygon points="349.5,265.2 229.1,124.3 411.4,90.5"/>
+<polygon points="351.2,259.8 233.0,128.5 405.8,91.7"/>
+<polygon points="352.6,254.3 237.0,132.5 400.4,93.2"/>
+<polygon points="353.8,248.9 241.1,136.2 395.1,94.9"/>
+<polygon points="354.7,243.4 245.4,139.7 389.9,96.9"/>
+<polygon points="355.3,238.0 249.8,143.0 384.9,99.1"/>
+<polygon points="355.7,232.6 254.3,146.0 380.0,101.4"/>
+<polygon points="355.8,227.2 258.9,148.7 375.3,104.0"/>
+<polygon points="355.6,221.9 263.6,151.3 370.8,106.8"/>
+<polygon points="355.2,216.6 268.3,153.5 366.4,109.8"/>
+<polygon points="354.5,211.4 273.2,155.5 362.3,113.0"/>
+<polygon points="353.6,206.3 278.1,157.3 358.3,116.4"/>
+<polygon points="352.4,201.3 283.0,158.8 354.6,119.9"/>
+<polygon points="351.0,196.4 288.0,160.0 351.0,123.6"/>
+<polygon points="349.3,191.5 293.0,161.0 347.7,127.5"/>
+</g>
+</svg>
+  </div>
+  <div class="folio between"><h2>Run it locally</h2><span class="eyebrow interactive folio-step">Step 01 of 03</span></div>
+  <nav class="chapters interactive" aria-label="Getting started"><a href="#guide/start"><i>01</i>Get Speculum</a><a href="#guide/demo"><i>02</i>Run the demo</a><a href="#guide/compare"><i>03</i>Compare two builds</a></nav>
+  <div class="chapters-body"><article data-chapter="start"><p>Use Git and Go 1.26 or newer.</p><div class="commands"><pre><code>git clone https://github.com/WillBeebe/speculum.git
+cd speculum</code></pre><button class="small interactive" type="button" data-copy>Copy commands</button></div><a class="more interactive" href="#guide/demo">Run the demo →</a></article><article data-chapter="demo"><p>The demo creates temporary identities, a recipe and artifacts, runs its checks, deletes its temporary directory and prints one <code>agent-report/v1</code> object.</p><div class="commands"><pre><code>go run ./cmd/speculum demo</code></pre><button class="small interactive" type="button" data-copy>Copy commands</button></div><a class="more interactive" href="#guide/compare">Compare two builds →</a></article><article data-chapter="compare"><p>After two builders attest their own binaries, compare both attestations and both files against pinned public keys. Expect exit 0 and a verdict of <code>reproduced</code>. The README walks through key generation and attestation. <a href="https://github.com/WillBeebe/speculum#realistic-reproducible-go-build-walkthrough" target="_blank" rel="noopener">Follow the walkthrough ↗</a></p><div class="commands"><pre><code>go run ./cmd/speculum compare \
+  --attestation-a &quot;$WORK/attest-a.json&quot; --key-a &quot;$WORK/builder-a.public.json&quot; \
+  --attestation-b &quot;$WORK/attest-b.json&quot; --key-b &quot;$WORK/builder-b.public.json&quot; \
+  --artifact-a &quot;$WORK/speculum-a&quot; --artifact-b &quot;$WORK/speculum-b&quot; \
+  --require-files --expect-source &quot;$SRC_REV&quot; \
+  --expect-recipe-file &quot;$WORK/recipe.txt&quot; --pretty</code></pre><button class="small interactive" type="button" data-copy>Copy commands</button></div><a class="more" href="#inspector/a">Inspect the comparison →</a></article></div>
+  <div class="foot between"><span>Go 1.26+ · uses Nexum identities</span><a href="https://github.com/WillBeebe/speculum" target="_blank" rel="noopener">Read the README ↗</a></div>
+  <div class="notes"><details><summary>How do I make a build reproducible?</summary><p>The walkthrough builds the CLI twice with deterministic Go flags. Record the recipe in a file. Speculum hashes it and never runs it.</p><div class="commands"><pre><code>WORK=$(mktemp -d)
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags=&quot;-buildid=&quot; \
+  -o &quot;$WORK/speculum-a&quot; ./cmd/speculum</code></pre><button class="small interactive" type="button" data-copy>Copy</button></div></details><details><summary>What do the exit codes mean?</summary><p>0 is <code>reproduced</code>. 2 is <code>signed_mismatch</code>: both signatures are valid and the artifacts differ. 1 is <code>unverifiable</code>.</p></details></div>
+</section>
+</main>
+<footer class="between"><nav class="network" aria-label="Resources"><a href="https://catena.fyi/" target="_blank" rel="noopener">Catena ↗</a><a href="https://nexum.fyi/" target="_blank" rel="noopener">Nexum ↗</a><a href="https://comlink.fyi/" target="_blank" rel="noopener">Comlink ↗</a><a href="https://nectere.fyi/" target="_blank" rel="noopener">Nectere ↗</a><a href="https://github.com/WillBeebe/speculum" target="_blank" rel="noopener">GitHub ↗</a><a href="./agents.md">agents.md</a></nav><span>Experimental · pairwise</span></footer>
+</div>
+</div>
+</body>
+</html>

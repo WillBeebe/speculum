@@ -1,4 +1,22 @@
-# speculum
+<p align="center">
+  <img src="site/logo.svg" width="72" height="72" alt="Speculum" />
+</p>
+
+<h1 align="center">Speculum</h1>
+
+<p align="center">
+  <strong>Two builders. One byte-identical answer.</strong><br />
+  Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.
+</p>
+
+<p align="center">
+  <a href="https://speculum.fyi">Website</a> ·
+  <a href="site/agents.md">Agent Brief</a> ·
+  <a href="#quickstart-offline">Quickstart</a> ·
+  <a href="examples/handoff">Handoff Example</a> ·
+  <a href="#current-limits-honest-scope">Limits</a> ·
+  <a href="https://catena.fyi">Catena</a>
+</p>
 
 `speculum` is an experimental Go 1.26 library and CLI (`github.com/WillBeebe/speculum`) for creating and verifying **independent build reproduction reports**.
 
@@ -196,3 +214,7 @@ go run ./cmd/handoff demo
 Run `go run ./cmd/speculum demo` to print an example report for [Legatus](https://github.com/WillBeebe/legatus).
 
 The [Nexum ecosystem roadmap](https://github.com/WillBeebe/nexum/blob/main/docs/ECOSYSTEM_ROADMAP.md) covers signed agreements, encrypted calls with [Comlink](https://github.com/WillBeebe/comlink-client), and coordinated work with [Nectere](https://github.com/WillBeebe/nectere).
+
+## Website
+
+The static site for [speculum.fyi](https://speculum.fyi) lives in [site/](site/) and has no dependencies. Check it with `python3 site/build.py --check`, or run `python3 site/build.py` and serve `site/dist`. To deploy, set the Vercel root directory to `site`.
