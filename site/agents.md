@@ -5,6 +5,7 @@ Compare two independently signed builds of the same source and recipe, and tell 
 - Source: https://github.com/WillBeebe/speculum
 - Website: https://speculum.fyi/
 - Collection: https://catena.fyi (Catena, infrastructure for verifiable multi-agent cooperation)
+- [Cogitamus research](https://cogitamus.fyi/) explores how two teachers can help a frozen listener solve new problems. [Cogito](https://cogitamus.fyi/#cogito) is the individual model that chooses what to ask.
 
 ## Get Speculum
 
