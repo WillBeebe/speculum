@@ -59,6 +59,8 @@ Independent builders build the same source revision with the same recipe under a
   - `.faris` — Ed25519 signed embedded/detached (`FARIS1\x00\x01`) with retention & expiry headers
   - `.farix` — multi-recipient X25519 + HKDF-SHA256 + AES-256-GCM encrypted (`FARIX1\x00\x01`, sign-then-encrypt over `.faris`, up to 256 recipients)
 - **`speculum/capsule`**: Portable deterministic `.speculum` Capsule ZIP (`zip.Store`, `1980-01-01T00:00:00Z`, canonical `manifest.json` + Ed25519 `seal.faris`), selective disclosure (`public_metadata`, `encrypted_recipients`, `slot_allowlist`), independent `.faris` witness receipts (`Witness` / `VerifyWitnessReceipt`), atomic symlink-safe file I/O, and zero-`os/exec` `ExecutionProvider` handoff.
+- **`speculum/tessera`**: Canonical role-bound identity pair (`tessera/pair/v1`) and multi-builder quorum trust pins (`tessera/quorum/v1`) with key rotation and explicit operator/host independence bounds.
+- **`speculum/witness`**: Offline pairwise and $k$-of-$n$ quorum reproduction challenges (`Issue`/`Open`/`Respond`/`Compare`, `IssueQuorum`/`OpenQuorum`/`EvaluateQuorum`, and `VerifyCapsuleWitness`), folding the retired standalone Testis repository directly into Speculum while preserving wire-format compatibility.
 - **`speculum/interop`**: Lossless adapters for SLSA Provenance v1.0, in-toto Statement v1 + DSSE v1 PAE, Sigstore Bundle v0.3, SPDX 2.3 / 3.0, and CycloneDX 1.5 / 1.6 SBOMs with digest-bound `SBOMBinding`.
 
 ## `.speculum` Capsules & Selective Disclosure
@@ -117,6 +119,8 @@ Every non-`help` subcommand emits a single `agent-report/v1` JSON object on stdo
 - `speculum witness --capsule <bundle.speculum> --sealer-key <pub.json> --key <witness.priv.json> --operator-id <id> --host-id <id> --out <receipt.faris> [...]` / `speculum witness --verify-receipt <receipt.faris> --witness-key <pub.json> [--capsule <bundle.speculum> | --capsule-sha256 <sha256>]` — signs or verifies an independent `.faris` capsule witness receipt (`speculum/capsule-witness/v1`).
 - `speculum disclose --capsule <in.speculum> --source-key <pub.json> --key <sealer.priv.json> --mode <public_metadata|encrypted_recipients|slot_allowlist> --out <child.speculum> [...]` / `speculum disclose --open-entry <logical-path> --capsule <bundle.speculum> --sealer-key <pub.json> --recipient-key <priv.json> --out <file>` — derives a selective-disclosure child capsule or decrypts and commitment-verifies one `.farix` entry.
 - `speculum reproduce-handoff --emit (...) [--out <req.json>]` / `speculum reproduce-handoff --ingest --request <req.json> --result <res.json> --key <builder.pub.json>` — emits or validates data-only `ExecutionProvider` handoff documents without executing external build commands.
+- `speculum pair <demo|create|verify|rotate|quorum|quorum-verify> [flags]` — creates, verifies, and rotates `tessera/pair/v1` and `tessera/quorum/v1` trust pins.
+- `speculum challenge <demo|request|inspect|respond|verify|compare|quorum-request|quorum-respond|quorum-compare|capsule-witness> [flags]` — issues and evaluates signed pairwise or $k$-of-$n$ reproduction challenges and `.speculum` capsule witness bindings.
 
 ## Realistic Reproducible Go Build & Capsule Walkthrough
 
@@ -198,8 +202,7 @@ childBytes, _, err := capsule.Disclose(capBytes, capsule.DiscloseOptions{
 
 ## Catena Integration
 
-- **Nexum (`github.com/WillBeebe/nexum/v3`)**: Uses `nex.Identity`, `nex.Public`, and `nex.SignPacket`/`nex.VerifyPacket` (`PacketKindArtifact`) for Ed25519 attestation proofs, alongside `.faris`/`.farix` envelopes sharing the exact `fari/wire/file` wire specification.
-- **Testis**: Verifies `.speculum` capsules and emits signed `.faris` capsule witness replies for quorum witnesses.
+- **Nexum (`github.com/WillBeebe/nexum/v3`)**: Uses `nex.Identity`, `nex.Public`, and `nex.SignPacket`/`nex.VerifyPacket` (`PacketKindArtifact`, `PacketKindWork`, `PacketKindReview`, `PacketKindAudit`) for Ed25519 attestation, challenge, and revocation proofs, alongside `.faris`/`.farix` envelopes sharing the exact `fari/wire/file` wire specification.
 - **Vestigium**: Ingests `.speculum` capsules and witness receipts and propagates `stale`/`expired`/`revoked` lifecycle invalidation.
 - **Legatus**: Consumes `agent-report/v1` JSON outputs, `.speculum` capsules, and historical comparisons for reproduction exploration.
 - **Nectere (`internal/reproduction`)**: Evaluates declarative `ReproductionSpec` policies, `.speculum` capsules, and signed `.faris` witness receipts natively with anti-Sybil operator/host independence checks.

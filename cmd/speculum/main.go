@@ -30,7 +30,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return emitError(stdout, "Missing subcommand. Run 'speculum help' for usage.", map[string]any{
-			"usage": "speculum <demo|keygen|digest|attest|verify|compare|pack|seal|inspect|witness|disclose|reproduce-handoff|help>",
+			"usage": "speculum <demo|keygen|digest|attest|verify|compare|pack|seal|inspect|witness|disclose|reproduce-handoff|pair|challenge|help>",
 		})
 	}
 
@@ -62,6 +62,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDisclose(args[1:], stdout)
 	case "reproduce-handoff":
 		return runReproduceHandoff(args[1:], stdout)
+	case "pair":
+		return runPair(args[1:], stdout)
+	case "challenge":
+		return runChallenge(args[1:], stdout)
 	default:
 		return emitError(stdout, fmt.Sprintf("Unknown subcommand %q. Run 'speculum help' for usage.", args[0]), map[string]any{
 			"subcommand": args[0],
@@ -735,6 +739,8 @@ Usage:
   speculum reproduce-handoff --emit (--source-revision <rev> (--recipe-digest <sha256> | --recipe-file <path>) | --capsule <bundle.speculum>)
                    [--method-policy <method.json>] [--lifetime <dur>] [--out <req.json>] [--force] [--pretty]
   speculum reproduce-handoff --ingest --request <req.json> --result <res.json> --key <builder.pub.json> [--pretty]
+  speculum pair    <demo|create|verify|rotate|quorum|quorum-verify> [flags]
+  speculum challenge <demo|request|inspect|respond|verify|compare|quorum-request|quorum-respond|quorum-compare|capsule-witness> [flags]
 
 Exit codes:
   0  Success / Verdict "reproduced" (agent-report status "ok")
