@@ -1,12 +1,12 @@
-// Package handoff verifies exported Nexum v3.3.0 TaskHandoff proofs against
+// Package handoff verifies exported Nexum V3 TaskHandoffV3 proofs against
 // independently supplied task/result pins and local artifact files, emitting
 // Legatus-compatible agent-report/v1 receipts for Speculum.
 //
 // Scope and trust boundary:
 //
 // This package performs strictly offline verification of JSON-serialized
-// nex.TaskHandoff bundles exported from the Comlink/Nectere ecosystem (or
-// constructed locally via public Nexum v3.3.0 APIs). It makes no network calls
+// nex.TaskHandoffV3 bundles exported from the Comlink/Nectere ecosystem (or
+// constructed locally via native Nexum V3 APIs). It makes no network calls
 // and makes no claim of live Comlink or Nectere exchange.
 //
 // Security invariants enforced by this package:
@@ -15,11 +15,13 @@
 //     channel; they are never derived from the untrusted handoff bundle.
 //   - Bounded inputs: both the JSON handoff payload and the local artifact
 //     stream are strictly size-bounded before decoding/hashing.
-//   - Strict JSON decoding: unknown fields, non-object roots, and trailing
-//     JSON tokens or bytes are rejected.
-//   - Cryptographic verification: nex.VerifyTaskHandoff verifies task
-//     specification integrity, authority claim signature, attempt binding,
-//     signed protocol transcript, and derived TaskResult hash.
+//   - Strict JSON decoding: nex.DecodeStrictJSON rejects invalid UTF-8/BOM,
+//     duplicate keys, unknown fields, non-object/null roots, excessive nesting,
+//     and trailing JSON tokens or bytes.
+//   - Cryptographic verification: nex.VerifyTaskHandoffV3 verifies task
+//     specification integrity, TaskClaimV3 signature, ProtocolSpecV3 binding,
+//     signed V3 transcript (StageReport/GradedReview), TaskTerminalBindingV3,
+//     and derived TaskResult hash.
 //   - Accepted outcome & exact single chosen slot: verification requires
 //     result.Outcome == nex.TaskAccepted and exactly one binding matching the
 //     caller-chosen named slot.

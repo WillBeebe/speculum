@@ -1,4 +1,4 @@
-// Command handoff verifies exported Nexum v3.3.0 TaskHandoff proofs against
+// Command handoff verifies exported Nexum V3 TaskHandoffV3 proofs against
 // separately supplied task/result pins and local artifact files, emitting
 // Legatus-compatible agent-report/v1 JSON receipts (project="speculum").
 package main
@@ -51,7 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, `Speculum Nexum v3.3.0 TaskHandoff Verifier (offline exported proofs)
+	fmt.Fprint(w, `Speculum Nexum V3 TaskHandoffV3 Verifier (offline exported proofs)
 
 Usage:
   handoff verify --handoff <path> --artifact <path> --slot <name> \
@@ -63,12 +63,12 @@ Usage:
   handoff help
 
 Subcommands:
-  verify   Verify an exported JSON nex.TaskHandoff with separately supplied
+  verify   Verify an exported JSON nex.TaskHandoffV3 with separately supplied
            task/result pins, require accepted outcome and exactly one chosen
            named slot, check local artifact SHA-256, and emit an agent-report/v1
            JSON receipt (project="speculum").
-  demo     Run a real, local Nexum v3.3.0 coordination lifecycle using public
-           Nexum APIs, export and verify the handoff offline, and emit a single
+  demo     Run a real, local Nexum V3 coordination lifecycle using native
+           V3 APIs, export and verify the handoff offline, and emit a single
            agent-report/v1 JSON receipt on stdout.
   sample   Generate a real local handoff.json and artifact in --out-dir and
            print the separately recorded coordinator pins as JSON.
@@ -95,7 +95,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		outPath            string
 	)
 
-	fs.StringVar(&handoffPath, "handoff", "", "path to exported JSON nex.TaskHandoff file (required)")
+	fs.StringVar(&handoffPath, "handoff", "", "path to exported JSON nex.TaskHandoffV3 file (required)")
 	fs.StringVar(&artifactPath, "artifact", "", "path to local artifact file to hash and verify (required)")
 	fs.StringVar(&slot, "slot", "", "chosen named artifact slot in verified TaskResult (required)")
 	fs.StringVar(&expectedTaskID, "expected-task-id", "", "separately supplied 64-hex lowercase task ID pin (required)")

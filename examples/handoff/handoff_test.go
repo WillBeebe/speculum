@@ -282,7 +282,10 @@ func TestVerify_NonAcceptedOutcomesRejected(t *testing.T) {
 			}
 			// Confirm the Nexum bundle itself is cryptographically valid, so our
 			// verifier is genuinely enforcing the accepted-outcome policy.
-			if _, err := nex.VerifyTaskHandoff(bundle.Handoff, bundle.ExpectedTaskID, bundle.ExpectedResultHash); err != nil {
+			if _, _, err := nex.VerifyTaskHandoffV3(bundle.Handoff, nex.TaskHandoffV3Pins{
+				ExpectedTaskID:     bundle.ExpectedTaskID,
+				ExpectedResultHash: bundle.ExpectedResultHash,
+			}); err != nil {
 				t.Fatalf("expected valid Nexum handoff for %s, got %v", outcome, err)
 			}
 
@@ -308,7 +311,31 @@ func TestVerify_TamperedHandoffRejected(t *testing.T) {
 
 	t.Run("corrupted claim signature", func(t *testing.T) {
 		h := cloneHandoff(t, bundle.Handoff)
-		h.ClaimSignature[0] ^= 0xff
+		h.Claim.Signature[0] ^= 0xff
+		wire := mustMarshal(t, h)
+		rep, err := VerifyBytes(wire, bytes.NewReader(bundle.ArtifactBytes), VerifyRequest{
+			Slot:               bundle.Slot,
+			ExpectedTaskID:     bundle.ExpectedTaskID,
+			ExpectedResultHash: bundle.ExpectedResultHash,
+		})
+		assertFailure(t, rep, err, ErrHandoffVerification, ReasonHandoffVerifyFailed)
+	})
+
+	t.Run("corrupted terminal binding signature", func(t *testing.T) {
+		h := cloneHandoff(t, bundle.Handoff)
+		h.Terminal.Signature[0] ^= 0xff
+		wire := mustMarshal(t, h)
+		rep, err := VerifyBytes(wire, bytes.NewReader(bundle.ArtifactBytes), VerifyRequest{
+			Slot:               bundle.Slot,
+			ExpectedTaskID:     bundle.ExpectedTaskID,
+			ExpectedResultHash: bundle.ExpectedResultHash,
+		})
+		assertFailure(t, rep, err, ErrHandoffVerification, ReasonHandoffVerifyFailed)
+	})
+
+	t.Run("wrong wire generation rejected", func(t *testing.T) {
+		h := cloneHandoff(t, bundle.Handoff)
+		h.WireGeneration = 2
 		wire := mustMarshal(t, h)
 		rep, err := VerifyBytes(wire, bytes.NewReader(bundle.ArtifactBytes), VerifyRequest{
 			Slot:               bundle.Slot,
@@ -390,6 +417,8 @@ func TestVerify_StrictJSONAndTrailingDataRejected(t *testing.T) {
 		{name: "truncated object", data: []byte(`{"Task":`)},
 		{name: "invalid UTF-8", data: []byte("{\"Task\":\"\xff\"}")},
 		{name: "duplicate case-variant key", data: []byte(`{"Task":{},"task":{}}`)},
+		{name: "duplicate exact key", data: []byte(`{"wire_generation":3,"wire_generation":3}`)},
+		{name: "utf-8 bom", data: append([]byte{0xEF, 0xBB, 0xBF}, bundle.HandoffJSON...)},
 		{name: "excessive nesting depth", data: []byte(strings.Repeat(`{"a":`, maxJSONNestingDepth+2) + `1` + strings.Repeat(`}`, maxJSONNestingDepth+2))},
 	}
 	for _, tc := range invalidJSONCases {
@@ -660,10 +689,10 @@ func flipHex(digest string) string {
 	return "0" + digest[1:]
 }
 
-func cloneHandoff(t *testing.T, h nex.TaskHandoff) nex.TaskHandoff {
+func cloneHandoff(t *testing.T, h nex.TaskHandoffV3) nex.TaskHandoffV3 {
 	t.Helper()
 	raw := mustMarshal(t, h)
-	var out nex.TaskHandoff
+	var out nex.TaskHandoffV3
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("cloneHandoff unmarshal: %v", err)
 	}

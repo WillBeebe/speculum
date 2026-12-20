@@ -81,7 +81,7 @@ var (
 	// ErrTrailingJSON indicates unexpected trailing tokens or data after the root JSON object.
 	ErrTrailingJSON = errors.New("handoff: trailing JSON data")
 
-	// ErrHandoffVerification indicates nex.VerifyTaskHandoff rejected the bundle or pins.
+	// ErrHandoffVerification indicates nex.VerifyTaskHandoffV3 rejected the bundle or pins.
 	ErrHandoffVerification = errors.New("handoff: nexum handoff verification failed")
 
 	// ErrOutcomeNotAccepted indicates the verified task outcome was not nex.TaskAccepted.
@@ -138,7 +138,7 @@ func (e *VerificationError) Unwrap() []error {
 
 // VerifyRequest holds the caller-supplied verification parameters and trust
 // pins. ExpectedTaskID and ExpectedResultHash MUST come from an independently
-// authenticated channel, never from the untrusted TaskHandoff bundle.
+// authenticated channel, never from the untrusted TaskHandoffV3 bundle.
 type VerifyRequest struct {
 	HandoffPath        string
 	ArtifactPath       string
@@ -197,8 +197,8 @@ type AgentReport struct {
 
 func defaultLimitations() []string {
 	return []string{
-		"Offline verification of an exported Nexum v3.3.0 TaskHandoff proof only; no live Comlink or Nectere exchange was performed.",
+		"Offline verification of an exported Nexum V3 TaskHandoffV3 proof only; no live Comlink or Nectere exchange was performed.",
 		"Expected task ID and result hash pins are trusted as supplied by the caller from an out-of-band authenticated channel.",
-		"nex.VerifyTaskHandoff does not establish current lease ownership, coordinator wall-clock time, or transitive validity of upstream tasks.",
+		"nex.VerifyTaskHandoffV3 does not establish current lease ownership, coordinator wall-clock time, or transitive validity of upstream tasks.",
 	}
 }

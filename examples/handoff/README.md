@@ -1,17 +1,17 @@
-# Speculum Nexum v3.3.0 TaskHandoff Integration (`examples/handoff`)
+# Speculum Nexum V3 TaskHandoffV3 Integration (`examples/handoff`)
 
-An independent Go 1.26 submodule (`github.com/WillBeebe/speculum/examples/handoff`) requiring `github.com/WillBeebe/nexum/v3 v3.3.0` that verifies exported Nexum `TaskHandoff` JSON proofs against independently supplied pins and local artifact files, emitting Legatus-compatible `agent-report/v1` JSON receipts (`project: "speculum"`).
+An independent Go 1.26 submodule (`github.com/WillBeebe/speculum/examples/handoff`) built on native Nexum V3 APIs that verifies exported Nexum `TaskHandoffV3` JSON proofs against independently supplied pins and local artifact files, emitting Legatus-compatible `agent-report/v1` JSON receipts (`project: "speculum"`).
 
 ## Scope & Trust Boundary
 
-This integration verifies **Nexum task proofs exported offline from the Comlink/Nectere ecosystem** (or generated locally using public Nexum v3.3.0 APIs). It performs **no network calls** and makes **no claim of live Comlink or Nectere exchange**.
+This integration verifies **Nexum V3 task proofs exported offline from the Comlink/Nectere ecosystem** (or generated locally using native Nexum V3 APIs). It performs **no network calls** and makes **no claim of live Comlink or Nectere exchange**.
 
 Security invariants enforced on every verification:
 
-1. **Separately supplied trust pins:** `--expected-task-id` and `--expected-result-hash` (`nex.Hash(result)`) are required inputs that must come from the caller's authenticated coordination channel. Pins are **never** derived from or read out of the untrusted `TaskHandoff` JSON bundle (unknown fields injected into the JSON are rejected).
+1. **Separately supplied trust pins:** `--expected-task-id` and `--expected-result-hash` (`nex.Hash(result)`) are required inputs that must come from the caller's authenticated coordination channel. Pins are **never** derived from or read out of the untrusted `TaskHandoffV3` JSON bundle (unknown fields injected into the JSON are rejected).
 2. **Bounded inputs & regular-file checks:** Both the JSON handoff file (default 4 MiB, hard cap 16 MiB) and the streamed local artifact file (default 64 MiB, hard cap 512 MiB) are size-bounded and must be regular files.
-3. **Strict JSON decoding:** Empty inputs, non-object roots, unknown fields, and trailing JSON tokens or bytes after the root `nex.TaskHandoff` object are rejected.
-4. **Cryptographic verification:** Calls `nex.VerifyTaskHandoff(handoff, expectedTaskID, expectedResultHash)` to verify task specification integrity, authority claim signature, attempt binding, signed protocol transcript, and derived `TaskResult` hash.
+3. **Strict JSON decoding:** `nex.DecodeStrictJSON` rejects empty inputs, invalid UTF-8/BOM, non-object/null roots, duplicate keys, unknown fields, unsafe integers, and trailing JSON tokens or bytes after the root `nex.TaskHandoffV3` object, and `nex.ValidateWireHeaderV3` enforces V3 wire headers.
+4. **Cryptographic verification:** Calls `nex.VerifyTaskHandoffV3(handoff, nex.TaskHandoffV3Pins{...})` to verify task specification integrity, `TaskClaimV3` signature, `ProtocolSpecV3` binding, signed `StageReport`/`GradedReview` transcript, `TaskTerminalBindingV3` signature, and derived `TaskResult` hash.
 5. **Accepted outcome required:** Rejects cryptographically valid `incomplete` and `rejected` handoffs; only `accepted` (`nex.TaskAccepted`) succeeds.
 6. **Exactly one chosen named slot:** Requires an explicit `--slot` name that matches **exactly one** `nex.TaskArtifact` binding in the verified `TaskResult` (rejects missing or duplicate slot bindings).
 7. **Local artifact SHA-256 verification:** Streams the local artifact file through SHA-256 and compares it in constant time against the verified slot digest.
@@ -21,7 +21,7 @@ Security invariants enforced on every verification:
 
 ### 1. One-Command End-to-End Local Demo
 
-Runs a real local Nexum v3.3.0 coordination lifecycle (`GoalStore`, `ProtocolStore`, `CoordinationStore`, separate Ed25519 planner/worker/witness identities, signed claim, signed protocol transcript, `Finalize`, `ExportHandoff`), verifies the exported `handoff.json` and local artifact offline using the separately recorded pins, and emits one `agent-report/v1` JSON receipt on stdout:
+Runs a real local Nexum V3 coordination lifecycle (`GoalStore`, `ProtocolV3Store`, `CoordinationStore`, separate Ed25519 planner/worker/witness identities, signed claim, signed `StageReport`/`GradedReview` transcript, `SignTaskTerminalBindingV3`, `Finalize`, `ExportHandoffV3`), verifies the exported `handoff.json` and local artifact offline using the separately recorded pins, and emits one `agent-report/v1` JSON receipt on stdout:
 
 ```bash
 go run ./cmd/handoff demo
@@ -90,7 +90,7 @@ handoff help
 
 | Flag | Required | Description |
 | --- | --- | --- |
-| `--handoff` | Yes | Path to exported JSON `nex.TaskHandoff` file |
+| `--handoff` | Yes | Path to exported JSON `nex.TaskHandoffV3` file |
 | `--artifact` | Yes | Path to local artifact file to hash and verify |
 | `--slot` | Yes | Exact chosen named artifact slot in the verified `nex.TaskResult` |
 | `--expected-task-id` | Yes | Separately supplied 64-char lowercase hex task ID pin |
@@ -116,7 +116,7 @@ handoff help
   "schema": "agent-report/v1",
   "project": "speculum",
   "status": "ok",
-  "summary": "Verified offline Nexum v3.3.0 TaskHandoff (...)",
+  "summary": "Verified offline Nexum V3 TaskHandoffV3 (...)",
   "result": {
     "schema": "speculum/nexum-handoff-receipt/v1",
     "verified": true,
@@ -141,14 +141,14 @@ handoff help
 
 ## Limitations
 
-- **Offline proof verification only:** Verifies exported JSON `nex.TaskHandoff` bundles and local artifact files; does not speak live Comlink or Nectere RPCs.
+- **Offline proof verification only:** Verifies exported JSON `nex.TaskHandoffV3` bundles and local artifact files; does not speak live Comlink or Nectere RPCs.
 - **Out-of-band pin trust:** The verifier relies on the caller supplying authentic `--expected-task-id` and `--expected-result-hash` values obtained separately from a trusted coordinator or verified goal plan.
-- **Nexum proof semantics:** As documented by `nex.VerifyTaskHandoff`, a standalone `TaskHandoff` proof does not establish current lease ownership, coordinator wall-clock time, or transitive validity of upstream tasks.
+- **Nexum proof semantics:** As documented by `nex.VerifyTaskHandoffV3`, a standalone `TaskHandoffV3` proof does not establish current lease ownership, coordinator wall-clock time, or transitive validity of upstream tasks.
 
 ## Testing & Verification
 
 ```bash
 gofmt -l .
-go test -v ./...
+go test -race -count=1 ./...
 go vet ./...
 ```

@@ -1,11 +1,9 @@
 package handoff
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,18 +11,17 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 )
 
-const maxJSONNestingDepth = 64
+const maxJSONNestingDepth = nex.MaxWireNestingDepth
 
-// VerifyFiles reads a bounded JSON nex.TaskHandoff file and streams a bounded
+// VerifyFiles reads a bounded JSON nex.TaskHandoffV3 file and streams a bounded
 // local artifact file from disk, verifies the handoff cryptographically using
-// nex.VerifyTaskHandoff against caller-supplied pins, enforces accepted outcome
-// and exactly one binding for the chosen named slot, and checks the local
-// artifact's SHA-256 digest against the verified slot digest.
+// nex.VerifyTaskHandoffV3 against caller-supplied pins, enforces accepted
+// outcome and exactly one binding for the chosen named slot, and checks the
+// local artifact's SHA-256 digest against the verified slot digest.
 //
 // It always returns a valid agent-report/v1 AgentReport (project="speculum"):
 // StatusOK with Verified=true on success, or StatusError with Verified=false
@@ -82,7 +79,7 @@ func VerifyFiles(req VerifyRequest) (AgentReport, error) {
 	return verifyCore(handoffBytes, artFile, req, receipt, maxHandoff, maxArtifact)
 }
 
-// VerifyBytes verifies a JSON nex.TaskHandoff payload and an artifact byte
+// VerifyBytes verifies a JSON nex.TaskHandoffV3 payload and an artifact byte
 // stream in memory/streaming mode using the same strict trust boundaries as
 // VerifyFiles.
 func VerifyBytes(handoffJSON []byte, artifact io.Reader, req VerifyRequest) (AgentReport, error) {
@@ -137,13 +134,16 @@ func verifyCore(
 	receipt.HandoffSizeBytes = &hSize
 	receipt.HandoffSHA256 = hex.EncodeToString(hSum[:])
 
-	handoff, decodeErr := decodeStrictTaskHandoff(handoffJSON)
+	handoff, decodeErr := decodeStrictTaskHandoffV3(handoffJSON, maxHandoff)
 	if decodeErr != nil {
 		return failReport(receipt, decodeErr)
 	}
 
-	// Cryptographically verify the TaskHandoff using ONLY caller-supplied pins.
-	verifiedResult, err := nex.VerifyTaskHandoff(handoff, req.ExpectedTaskID, req.ExpectedResultHash)
+	// Cryptographically verify the TaskHandoffV3 using ONLY caller-supplied pins.
+	verifiedResult, _, err := nex.VerifyTaskHandoffV3(handoff, nex.TaskHandoffV3Pins{
+		ExpectedTaskID:     req.ExpectedTaskID,
+		ExpectedResultHash: req.ExpectedResultHash,
+	})
 	if err != nil {
 		return failReport(receipt, &VerificationError{
 			Code:   ReasonHandoffVerifyFailed,
@@ -206,7 +206,7 @@ func verifyCore(
 	receipt.Verified = true
 
 	summary := fmt.Sprintf(
-		"Verified offline Nexum v3.3.0 TaskHandoff (task %s, slot %q, outcome accepted) and matching local artifact SHA-256 %s (%d bytes).",
+		"Verified offline Nexum V3 TaskHandoffV3 (task %s, slot %q, outcome accepted) and matching local artifact SHA-256 %s (%d bytes).",
 		shortDigest(receipt.TaskID),
 		receipt.ChosenSlot,
 		shortDigest(receipt.ArtifactSHA256),
@@ -241,7 +241,7 @@ func failReport(receipt Receipt, vErr *VerificationError) (AgentReport, error) {
 	if receipt.Error == "" {
 		receipt.Error = vErr.Error()
 	}
-	summary := fmt.Sprintf("Nexum TaskHandoff verification failed (%s): %s", vErr.Code, receipt.Error)
+	summary := fmt.Sprintf("Nexum TaskHandoffV3 verification failed (%s): %s", vErr.Code, receipt.Error)
 	return AgentReport{
 		Schema:  AgentReportSchema,
 		Project: ProjectName,
@@ -332,236 +332,42 @@ func validateSlotName(slot string) error {
 	return nil
 }
 
-func decodeStrictTaskHandoff(data []byte) (nex.TaskHandoff, *VerificationError) {
-	if !utf8.Valid(data) {
-		return nex.TaskHandoff{}, &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: "handoff JSON input contains invalid UTF-8",
-		}
-	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
-		return nex.TaskHandoff{}, &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: "handoff JSON input is empty",
-		}
-	}
-	if trimmed[0] != '{' {
-		return nex.TaskHandoff{}, &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: "handoff JSON root value must be an object",
-		}
-	}
-	if vErr := validateStrictJSONStructure(trimmed, maxJSONNestingDepth); vErr != nil {
-		return nex.TaskHandoff{}, vErr
-	}
-
-	var h nex.TaskHandoff
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&h); err != nil {
-		return nex.TaskHandoff{}, &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: fmt.Sprintf("decode TaskHandoff JSON: %v", err),
-			Cause:  err,
-		}
-	}
-
-	// Reject any trailing JSON tokens or non-whitespace garbage.
-	var trailing json.RawMessage
-	if err := dec.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return nex.TaskHandoff{}, &VerificationError{
+func decodeStrictTaskHandoffV3(data []byte, maxBytes int64) (nex.TaskHandoffV3, *VerificationError) {
+	var h nex.TaskHandoffV3
+	if err := nex.DecodeStrictJSON(data, int(maxBytes), &h); err != nil {
+		switch {
+		case errors.Is(err, nex.ErrWirePayloadTooLarge):
+			return nex.TaskHandoffV3{}, &VerificationError{
+				Code:   ReasonHandoffTooLarge,
+				Kind:   ErrHandoffTooLarge,
+				Detail: err.Error(),
+				Cause:  err,
+			}
+		case errors.Is(err, nex.ErrWireTrailingData):
+			return nex.TaskHandoffV3{}, &VerificationError{
 				Code:   ReasonTrailingJSON,
 				Kind:   ErrTrailingJSON,
-				Detail: "unexpected trailing JSON value after TaskHandoff object",
+				Detail: err.Error(),
+				Cause:  err,
 			}
-		}
-		return nex.TaskHandoff{}, &VerificationError{
-			Code:   ReasonTrailingJSON,
-			Kind:   ErrTrailingJSON,
-			Detail: fmt.Sprintf("unexpected trailing data after TaskHandoff object: %v", err),
-			Cause:  err,
-		}
-	}
-	rest, err := io.ReadAll(dec.Buffered())
-	if err != nil {
-		return nex.TaskHandoff{}, &VerificationError{
-			Code:   ReasonTrailingJSON,
-			Kind:   ErrTrailingJSON,
-			Detail: fmt.Sprintf("inspect trailing buffer: %v", err),
-			Cause:  err,
-		}
-	}
-	if len(bytes.TrimSpace(rest)) != 0 {
-		return nex.TaskHandoff{}, &VerificationError{
-			Code:   ReasonTrailingJSON,
-			Kind:   ErrTrailingJSON,
-			Detail: "unexpected trailing bytes after TaskHandoff object",
-		}
-	}
-
-	return h, nil
-}
-
-// validateStrictJSONStructure walks the JSON token stream to bound nesting
-// depth, reject exact or case-variant duplicate object keys (which Go's
-// encoding/json matches case-insensitively), and reject trailing tokens.
-func validateStrictJSONStructure(data []byte, maxDepth int) *VerificationError {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-
-	tok, err := dec.Token()
-	if err != nil {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: fmt.Sprintf("parse JSON root: %v", err),
-			Cause:  err,
-		}
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: "handoff JSON root value must be an object",
-		}
-	}
-	if vErr := walkJSONObject(dec, 1, maxDepth); vErr != nil {
-		return vErr
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		if err == nil {
-			return &VerificationError{
-				Code:   ReasonTrailingJSON,
-				Kind:   ErrTrailingJSON,
-				Detail: "unexpected trailing JSON value after TaskHandoff object",
-			}
-		}
-		return &VerificationError{
-			Code:   ReasonTrailingJSON,
-			Kind:   ErrTrailingJSON,
-			Detail: fmt.Sprintf("unexpected trailing data after TaskHandoff object: %v", err),
-			Cause:  err,
-		}
-	}
-	return nil
-}
-
-func walkJSONValue(dec *json.Decoder, depth, maxDepth int) *VerificationError {
-	tok, err := dec.Token()
-	if err != nil {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: fmt.Sprintf("parse JSON value: %v", err),
-			Cause:  err,
-		}
-	}
-	delim, ok := tok.(json.Delim)
-	if !ok {
-		return nil
-	}
-	if depth+1 > maxDepth {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: fmt.Sprintf("JSON nesting depth exceeds maximum %d", maxDepth),
-		}
-	}
-	switch delim {
-	case '{':
-		return walkJSONObject(dec, depth+1, maxDepth)
-	case '[':
-		return walkJSONArray(dec, depth+1, maxDepth)
-	default:
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: fmt.Sprintf("unexpected JSON delimiter %q", delim),
-		}
-	}
-}
-
-func walkJSONObject(dec *json.Decoder, depth, maxDepth int) *VerificationError {
-	seen := make(map[string]string)
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return &VerificationError{
+		default:
+			return nex.TaskHandoffV3{}, &VerificationError{
 				Code:   ReasonInvalidJSON,
 				Kind:   ErrInvalidJSON,
-				Detail: fmt.Sprintf("parse JSON object key: %v", err),
+				Detail: fmt.Sprintf("decode TaskHandoffV3 JSON: %v", err),
 				Cause:  err,
 			}
 		}
-		key, ok := tok.(string)
-		if !ok {
-			return &VerificationError{
-				Code:   ReasonInvalidJSON,
-				Kind:   ErrInvalidJSON,
-				Detail: "expected string key in JSON object",
-			}
-		}
-		norm := strings.ToLower(key)
-		if prev, dup := seen[norm]; dup {
-			return &VerificationError{
-				Code:   ReasonInvalidJSON,
-				Kind:   ErrInvalidJSON,
-				Detail: fmt.Sprintf("duplicate or case-colliding JSON object key %q (conflicts with %q)", key, prev),
-			}
-		}
-		seen[norm] = key
-		if vErr := walkJSONValue(dec, depth, maxDepth); vErr != nil {
-			return vErr
-		}
 	}
-	endTok, err := dec.Token()
-	if err != nil {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: fmt.Sprintf("unterminated JSON object: %v", err),
+	if err := nex.ValidateWireHeaderV3(h.WireGeneration, h.WireSchema, h.WireKind, nex.WireKindTaskHandoffV3); err != nil {
+		return nex.TaskHandoffV3{}, &VerificationError{
+			Code:   ReasonHandoffVerifyFailed,
+			Kind:   ErrHandoffVerification,
+			Detail: err.Error(),
 			Cause:  err,
 		}
 	}
-	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: "expected closing '}' for JSON object",
-		}
-	}
-	return nil
-}
-
-func walkJSONArray(dec *json.Decoder, depth, maxDepth int) *VerificationError {
-	for dec.More() {
-		if vErr := walkJSONValue(dec, depth, maxDepth); vErr != nil {
-			return vErr
-		}
-	}
-	endTok, err := dec.Token()
-	if err != nil {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: fmt.Sprintf("unterminated JSON array: %v", err),
-			Cause:  err,
-		}
-	}
-	if delim, ok := endTok.(json.Delim); !ok || delim != ']' {
-		return &VerificationError{
-			Code:   ReasonInvalidJSON,
-			Kind:   ErrInvalidJSON,
-			Detail: "expected closing ']' for JSON array",
-		}
-	}
-	return nil
+	return h, nil
 }
 
 func selectUniqueSlot(artifacts []nex.TaskArtifact, chosenSlot string) (nex.TaskArtifact, *VerificationError) {

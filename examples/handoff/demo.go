@@ -20,7 +20,7 @@ const DefaultDemoSlot = "release-artifact"
 // DefaultDemoArtifactFile is the filename written for the local demo artifact.
 const DefaultDemoArtifactFile = "release-artifact.json"
 
-// DefaultDemoHandoffFile is the filename written for the exported Nexum TaskHandoff JSON.
+// DefaultDemoHandoffFile is the filename written for the exported Nexum TaskHandoffV3 JSON.
 const DefaultDemoHandoffFile = "handoff.json"
 
 // SampleArtifact describes one synthetic artifact produced during a local
@@ -31,9 +31,9 @@ type SampleArtifact struct {
 	MediaType string
 }
 
-// DemoConfig configures local Nexum v3.3.0 TaskHandoff generation using public
-// Nexum APIs. Zero values select sensible defaults for an accepted single-slot
-// Speculum build artifact handoff.
+// DemoConfig configures local Nexum V3 TaskHandoffV3 generation using native
+// V3 Nexum APIs. Zero values select sensible defaults for an accepted
+// single-slot Speculum build artifact handoff.
 type DemoConfig struct {
 	GoalNonce      string
 	TaskNonce      string
@@ -46,12 +46,12 @@ type DemoConfig struct {
 	ExtraArtifacts []SampleArtifact
 }
 
-// SampleBundle holds a real locally constructed Nexum v3.3.0 TaskHandoff and
+// SampleBundle holds a real locally constructed Nexum V3 TaskHandoffV3 and
 // the coordinator's separately recorded pins. In production, the pins are
 // delivered over an authenticated coordination channel separate from the
 // untrusted handoff bundle.
 type SampleBundle struct {
-	Handoff            nex.TaskHandoff
+	Handoff            nex.TaskHandoffV3
 	HandoffJSON        []byte
 	ExpectedTaskID     string
 	ExpectedResultHash string
@@ -107,10 +107,10 @@ func namedArtifact(a SampleArtifact) nex.NamedArtifact {
 	}
 }
 
-// BuildLocalHandoff executes a real, local Nexum v3.3.0 coordination lifecycle
-// (GoalStore, ProtocolStore, CoordinationStore, planner/worker/witness Ed25519
-// identities, signed claim, signed protocol events, finalization, and
-// ExportHandoff) using only public Nexum APIs.
+// BuildLocalHandoff executes a real, local Nexum V3 coordination lifecycle
+// (GoalStore, ProtocolV3Store, CoordinationStore, planner/worker/witness Ed25519
+// identities, signed claim, signed StageReport/GradedReview transcript,
+// TaskTerminalBindingV3 finalization, and ExportHandoffV3) using native V3 APIs.
 func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 	if storeDir == "" {
 		return SampleBundle{}, errors.New("storeDir is required")
@@ -165,9 +165,9 @@ func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 	if err != nil {
 		return SampleBundle{}, fmt.Errorf("open goal store: %w", err)
 	}
-	attempts, err := nex.OpenProtocolStore(filepath.Join(storeDir, "attempts"), key)
+	attempts, err := nex.OpenProtocolV3Store(filepath.Join(storeDir, "attempts"), key)
 	if err != nil {
-		return SampleBundle{}, fmt.Errorf("open protocol store: %w", err)
+		return SampleBundle{}, fmt.Errorf("open protocol v3 store: %w", err)
 	}
 	tasks, err := nex.OpenCoordinationStore(filepath.Join(storeDir, "tasks"), key, goals, attempts)
 	if err != nil {
@@ -176,7 +176,7 @@ func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 
 	goalID, err := goals.Create(nex.GoalSpec{
 		Nonce:                cfg.GoalNonce,
-		Purpose:              "Export verified Nexum v3.3.0 task proofs for offline Speculum verification",
+		Purpose:              "Export verified Nexum V3 task proofs for offline Speculum verification",
 		ConstraintsHash:      nex.Hash("Offline local fixture; no network or live exchange"),
 		CompletionPolicyHash: nex.Hash("Require witness review and accepted task resolution"),
 		Planners:             []nex.Public{planner.public},
@@ -196,17 +196,14 @@ func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 
 	outputNames := make([]string, 0, len(allArtifacts))
 	namedOutputs := make([]nex.NamedArtifact, 0, len(allArtifacts))
-	evidenceDigests := make([]string, 0, len(allArtifacts))
-	returnArtifacts := make([]nex.ReturnArtifact, 0, len(allArtifacts))
+	taskArtifacts := make([]nex.TaskArtifact, 0, len(allArtifacts))
 	for _, a := range allArtifacts {
 		na := namedArtifact(a)
 		outputNames = append(outputNames, na.Name)
 		namedOutputs = append(namedOutputs, na)
-		evidenceDigests = append(evidenceDigests, na.Ref.Digest)
-		returnArtifacts = append(returnArtifacts, nex.ReturnArtifact{
-			ID:                na.Name,
-			Commitment:        na.Ref.Digest,
-			ReuseRestrictions: "Verify local artifact bytes against this digest before ingestion",
+		taskArtifacts = append(taskArtifacts, nex.TaskArtifact{
+			Slot:   na.Name,
+			Digest: na.Ref.Digest,
 		})
 	}
 
@@ -235,62 +232,47 @@ func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 	}
 
 	const startHeight uint64 = 1
-	grant := func(id string, who localActor, perms ...nex.ProtocolPermission) nex.RoleGrant {
-		return nex.RoleGrant{
-			ID:                 id,
-			Actor:              who.public.ID(),
-			Label:              id,
-			Scope:              taskSpec.Scope,
-			Permissions:        perms,
-			ExpiresAtHeight:    startHeight + 12,
-			LimitsHash:         nex.Hash(taskSpec.Scope),
-			EvidenceObligation: taskSpec.AcceptanceHash,
-		}
-	}
-
-	protoSpec := nex.ProtocolSpec{
-		Version:           nex.ProtocolVersionV2,
-		TaskID:            taskSpec.ID(),
-		Generation:        1,
-		Nonce:             cfg.TaskNonce + "-gen-1",
-		Purpose:           taskSpec.Purpose,
-		IntendedOutcome:   taskSpec.Purpose,
-		Scope:             taskSpec.Scope,
-		SpecificationHash: taskSpec.SpecificationHash,
-		AcceptanceHash:    taskSpec.AcceptanceHash,
-		FailurePolicyHash: taskSpec.FailurePolicyHash,
-		Initiator:         planner.public.ID(),
-		Participants:      []nex.Public{planner.public, worker.public, witness.public},
-		Roles: []nex.RoleGrant{
-			grant("owner", planner, nex.PermitCommit, nex.PermitDecide, nex.PermitReturn),
-			grant("worker", worker, nex.PermitWork, nex.PermitReturn),
-			grant("witness", witness, nex.PermitReview),
-		},
-		WorkByHeight:      startHeight + 8,
-		ReturnByHeight:    startHeight + 12,
-		RequiredWitnesses: []string{witness.public.ID()},
-		DissentPolicy:     "block",
-		MaxEvents:         16,
-		Return: nex.ReturnRequirements{
-			SuccessArtifacts:   outputNames,
-			FailureArtifacts:   outputNames,
-			AllowedDisposition: []string{"continue", "retry"},
+	leaseUntilHeight := startHeight + 14
+	protocolID := cfg.TaskNonce + "-gen-1"
+	protoSpec := nex.ProtocolSpecV3{
+		Version:      nex.ProtocolVersionV3,
+		ProtocolID:   protocolID,
+		Nonce:        protocolID,
+		Purpose:      taskSpec.Purpose,
+		Participants: []nex.Public{planner.public, worker.public, witness.public},
+		Stages: []nex.StageSpec{{
+			ID:               "execute",
+			Name:             taskSpec.Scope,
+			Kind:             nex.StageKindWork,
+			Entry:            true,
+			Terminal:         true,
+			AllowedWorkers:   []string{worker.public.ID()},
+			AllowedWitnesses: []string{witness.public.ID()},
+			Quorum: &nex.WitnessQuorum{
+				RequiredM:        1,
+				TotalN:           1,
+				RequiredFamilies: 1,
+			},
+		}},
+		ReviewPolicy: nex.GradedReviewPolicy{
+			BlockOnCritical: true,
+			MaxAllowedMajor: 1,
+			MinAverageScore: 0.50,
 		},
 	}
-
-	proto, err := nex.NewProtocol(protoSpec)
+	specDigest, err := protoSpec.Digest()
 	if err != nil {
-		return SampleBundle{}, fmt.Errorf("new protocol: %w", err)
+		return SampleBundle{}, fmt.Errorf("protocol spec digest: %w", err)
 	}
 
 	claimReq := nex.ClaimRequest{
 		GoalID:             goalID,
 		TaskID:             taskSpec.ID(),
 		WorkerID:           worker.public.ID(),
-		RequestID:          protoSpec.Nonce,
-		ProtocolID:         proto.View().ID,
+		RequestID:          protocolID,
+		ProtocolID:         protocolID,
 		ExpectedGeneration: 0,
-		LeaseUntilHeight:   startHeight + 14,
+		LeaseUntilHeight:   leaseUntilHeight,
 	}
 	claimSig := nex.Sign(planner.identity, nex.ClaimSignatureDomain, claimReq)
 	lease, err := tasks.Claim(claimReq, claimSig, protoSpec, startHeight)
@@ -298,66 +280,58 @@ func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 		return SampleBundle{}, fmt.Errorf("claim task: %w", err)
 	}
 
-	apply := func(who localActor, grantID, action string, height uint64, fill func(*nex.ProtocolCommand)) (string, error) {
-		scope := protoSpec.Scope
-		if action == "admit" {
-			scope = ""
-		}
-		cmd, err := attempts.Prepare(lease.ProtocolID, who.public.ID(), grantID, scope, action, action, height)
-		if err != nil {
-			return "", err
-		}
-		if fill != nil {
-			fill(&cmd)
-		}
-		return attempts.Apply(lease.ProtocolID, cmd, nex.Sign(who.identity, "protocol", cmd), height)
-	}
-
 	workHeight := startHeight + 1
-	for _, p := range []localActor{planner, worker, witness} {
-		if _, err := apply(p, "", "admit", workHeight, nil); err != nil {
-			return SampleBundle{}, fmt.Errorf("admit participant: %w", err)
-		}
+	reportDigest := namedOutputs[0].Ref.Digest
+	if len(namedOutputs) > 1 {
+		reportDigest = nex.Hash(namedOutputs)
 	}
-	if _, err := apply(planner, "owner", "commit", workHeight, nil); err != nil {
-		return SampleBundle{}, fmt.Errorf("commit task: %w", err)
-	}
-
-	workOutcome := nex.WorkCompleted
-	if cfg.Outcome == nex.TaskRejected {
-		workOutcome = nex.WorkFailedSafely
-	}
-	report := nex.WorkReport{
-		Outcome:    workOutcome,
-		Stage:      "produce " + cfg.PrimarySlot,
-		ReasonHash: nex.Hash(taskSpec.Purpose),
-		Evidence:   evidenceDigests,
-		Manifest: &nex.EvidenceManifest{
-			Outputs:    namedOutputs,
-			MethodHash: nex.Hash("local-nexum-v3.3.0-demo"),
-		},
-	}
-	if _, err := apply(worker, "worker", "report", workHeight, func(cmd *nex.ProtocolCommand) {
-		cmd.Report = &report
-	}); err != nil {
-		return SampleBundle{}, fmt.Errorf("submit work report: %w", err)
+	stageReport, err := nex.SignStageReport(worker.identity, nex.StageReport{
+		ProtocolID:  protocolID,
+		SpecDigest:  specDigest,
+		StageID:     "execute",
+		WorkerID:    worker.public.ID(),
+		ModelFamily: "gemini",
+		Digest:      reportDigest,
+		Summary:     "produce " + cfg.PrimarySlot,
+		SubmittedAt: int64(workHeight),
+	})
+	if err != nil {
+		return SampleBundle{}, fmt.Errorf("sign stage report: %w", err)
 	}
 
-	var head string
 	finalizeHeight := workHeight
+	var transcript nex.ProtocolV3Transcript
+	var bindingReq nex.TaskTerminalBindingV3
 
 	switch cfg.Outcome {
 	case nex.TaskIncomplete:
-		finalizeHeight = protoSpec.ReturnByHeight
-		head, err = apply(planner, "owner", "incomplete", finalizeHeight, func(cmd *nex.ProtocolCommand) {
-			cmd.Incomplete = &nex.IncompleteReturn{
-				ReasonHash: nex.Hash("required witness did not respond before return deadline"),
-				Evidence:   report.Evidence,
-				Artifacts:  namedOutputs,
-			}
-		})
-		if err != nil {
-			return SampleBundle{}, fmt.Errorf("apply incomplete return: %w", err)
+		finalizeHeight = startHeight + 12
+		transcript = nex.ProtocolV3Transcript{
+			ProtocolID: protocolID,
+			Stages: []nex.StageExecution{{
+				StageID: "execute",
+				Status:  nex.QuorumPending,
+				Report:  &stageReport,
+			}},
+		}
+		bindingReq = nex.TaskTerminalBindingV3{
+			GoalID:               goalID,
+			TaskID:               lease.TaskID,
+			AuthorityID:          planner.public.ID(),
+			WorkerID:             worker.public.ID(),
+			ProtocolID:           protocolID,
+			SpecDigest:           specDigest,
+			Generation:           lease.Generation,
+			FinalizedAtHeight:    finalizeHeight,
+			SelectedStageID:      "execute",
+			SelectedReportDigest: stageReport.Digest,
+			WorkOutcome:          nex.WorkAttempted,
+			ResolutionOutcome:    "incomplete",
+			Outcome:              nex.TaskIncomplete,
+			ProtocolPhase:        "incomplete",
+			IncompleteArtifacts:  namedOutputs,
+			Artifacts:            taskArtifacts,
+			ReasonHash:           nex.Hash("required witness did not respond before return deadline"),
 		}
 
 	case nex.TaskAccepted:
@@ -366,93 +340,155 @@ func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 				return SampleBundle{}, fmt.Errorf("witness verify artifact %q: %w", a.Slot, err)
 			}
 		}
-		if _, err := apply(witness, "witness", "review", workHeight, func(cmd *nex.ProtocolCommand) {
-			cmd.Review = &nex.WitnessReview{
-				ReportHash:     nex.Hash(report),
-				AssessmentHash: nex.Hash("artifact digests verified locally"),
-			}
-		}); err != nil {
-			return SampleBundle{}, fmt.Errorf("submit witness review: %w", err)
-		}
-		resolution := &nex.Resolution{
-			ReportHash: nex.Hash(report),
-			Outcome:    "accept",
-			ReasonHash: nex.Hash("witness verified output"),
-		}
-		if _, err := apply(planner, "owner", "resolve", workHeight, func(cmd *nex.ProtocolCommand) {
-			cmd.Resolution = resolution
-		}); err != nil {
-			return SampleBundle{}, fmt.Errorf("resolve protocol: %w", err)
-		}
-		view, err := attempts.View(lease.ProtocolID)
+		challenge, err := nex.ComputeReviewChallengeDigestFromDigest(specDigest, "execute", stageReport.Digest)
 		if err != nil {
-			return SampleBundle{}, fmt.Errorf("read protocol view: %w", err)
+			return SampleBundle{}, fmt.Errorf("review challenge digest: %w", err)
 		}
-		head, err = apply(worker, "worker", "return", workHeight, func(cmd *nex.ProtocolCommand) {
-			cmd.Return = &nex.ReturnManifest{
-				ResolutionHash:  nex.Hash(resolution),
-				ReviewsHash:     nex.Hash(view.Reviews),
-				Evidence:        report.Evidence,
-				Artifacts:       returnArtifacts,
-				Uncertainty:     "Local offline fixture only",
-				SafeAssumptions: []string{"No live network exchange occurred"},
-				Disposition:     "continue",
-			}
+		review, err := nex.SignGradedReview(witness.identity, nex.GradedReview{
+			ProtocolID:      protocolID,
+			StageID:         "execute",
+			TargetDigest:    stageReport.Digest,
+			ReviewerID:      witness.public.ID(),
+			ModelFamily:     "anthropic",
+			Severity:        nex.SeverityAdvisory,
+			Approve:         true,
+			Score:           0.95,
+			Assessment:      "artifact digests verified locally",
+			ChallengeDigest: challenge,
 		})
 		if err != nil {
-			return SampleBundle{}, fmt.Errorf("apply return manifest: %w", err)
+			return SampleBundle{}, fmt.Errorf("sign graded review: %w", err)
+		}
+		transcript = nex.ProtocolV3Transcript{
+			ProtocolID: protocolID,
+			Stages: []nex.StageExecution{{
+				StageID: "execute",
+				Status:  nex.QuorumAccepted,
+				Report:  &stageReport,
+				Reviews: []nex.GradedReview{review},
+			}},
+		}
+		bindingReq = nex.TaskTerminalBindingV3{
+			GoalID:               goalID,
+			TaskID:               lease.TaskID,
+			AuthorityID:          planner.public.ID(),
+			WorkerID:             worker.public.ID(),
+			ProtocolID:           protocolID,
+			SpecDigest:           specDigest,
+			Generation:           lease.Generation,
+			FinalizedAtHeight:    finalizeHeight,
+			SelectedStageID:      "execute",
+			SelectedReportDigest: stageReport.Digest,
+			WorkOutcome:          nex.WorkCompleted,
+			ResolutionOutcome:    "accept",
+			Outcome:              nex.TaskAccepted,
+			ProtocolPhase:        "complete",
+			Disposition:          nex.DispositionContinue,
+			Manifest: &nex.EvidenceManifest{
+				Outputs:    namedOutputs,
+				MethodHash: nex.Hash("local-nexum-v3-demo"),
+			},
+			Artifacts:  taskArtifacts,
+			ReasonHash: nex.Hash("witness verified output"),
 		}
 
 	case nex.TaskRejected:
-		if _, err := apply(witness, "witness", "review", workHeight, func(cmd *nex.ProtocolCommand) {
-			cmd.Review = &nex.WitnessReview{
-				ReportHash:     nex.Hash(report),
-				AssessmentHash: nex.Hash("diagnostic failure recorded"),
-			}
-		}); err != nil {
-			return SampleBundle{}, fmt.Errorf("submit witness review: %w", err)
-		}
-		resolution := &nex.Resolution{
-			ReportHash: nex.Hash(report),
-			Outcome:    "reject",
-			ReasonHash: nex.Hash("work failed safely"),
-		}
-		if _, err := apply(planner, "owner", "resolve", workHeight, func(cmd *nex.ProtocolCommand) {
-			cmd.Resolution = resolution
-		}); err != nil {
-			return SampleBundle{}, fmt.Errorf("resolve rejected protocol: %w", err)
-		}
-		view, err := attempts.View(lease.ProtocolID)
+		challenge, err := nex.ComputeReviewChallengeDigestFromDigest(specDigest, "execute", stageReport.Digest)
 		if err != nil {
-			return SampleBundle{}, fmt.Errorf("read protocol view: %w", err)
+			return SampleBundle{}, fmt.Errorf("review challenge digest: %w", err)
 		}
-		head, err = apply(planner, "owner", "return", workHeight, func(cmd *nex.ProtocolCommand) {
-			cmd.Return = &nex.ReturnManifest{
-				ResolutionHash:  nex.Hash(resolution),
-				ReviewsHash:     nex.Hash(view.Reviews),
-				Evidence:        report.Evidence,
-				Artifacts:       returnArtifacts,
-				Uncertainty:     "Failure evidence preserved for audit",
-				SafeAssumptions: []string{"Retry requires fresh claim"},
-				Disposition:     "retry",
-			}
+		review, err := nex.SignGradedReview(witness.identity, nex.GradedReview{
+			ProtocolID:      protocolID,
+			StageID:         "execute",
+			TargetDigest:    stageReport.Digest,
+			ReviewerID:      witness.public.ID(),
+			ModelFamily:     "anthropic",
+			Severity:        nex.SeverityCritical,
+			Approve:         false,
+			Score:           0.20,
+			Assessment:      "diagnostic failure recorded",
+			ChallengeDigest: challenge,
 		})
 		if err != nil {
-			return SampleBundle{}, fmt.Errorf("apply rejected return manifest: %w", err)
+			return SampleBundle{}, fmt.Errorf("sign rejected review: %w", err)
+		}
+		transcript = nex.ProtocolV3Transcript{
+			ProtocolID: protocolID,
+			Stages: []nex.StageExecution{{
+				StageID: "execute",
+				Status:  nex.QuorumRejected,
+				Report:  &stageReport,
+				Reviews: []nex.GradedReview{review},
+			}},
+		}
+		bindingReq = nex.TaskTerminalBindingV3{
+			GoalID:               goalID,
+			TaskID:               lease.TaskID,
+			AuthorityID:          planner.public.ID(),
+			WorkerID:             worker.public.ID(),
+			ProtocolID:           protocolID,
+			SpecDigest:           specDigest,
+			Generation:           lease.Generation,
+			FinalizedAtHeight:    finalizeHeight,
+			SelectedStageID:      "execute",
+			SelectedReportDigest: stageReport.Digest,
+			WorkOutcome:          nex.WorkFailedSafely,
+			ResolutionOutcome:    "reject",
+			Outcome:              nex.TaskRejected,
+			ProtocolPhase:        "complete",
+			Disposition:          nex.DispositionRetry,
+			Manifest: &nex.EvidenceManifest{
+				Outputs:    namedOutputs,
+				MethodHash: nex.Hash("local-nexum-v3-demo"),
+			},
+			Artifacts:  taskArtifacts,
+			ReasonHash: nex.Hash("work failed safely"),
 		}
 
 	default:
 		return SampleBundle{}, fmt.Errorf("unsupported demo outcome %q", cfg.Outcome)
 	}
 
-	result, err := tasks.Finalize(lease, head, finalizeHeight)
+	if _, err := attempts.RecordTranscript(lease.ProtocolID, transcript, nil, nex.TrustedSoDContextV3{}); err != nil {
+		return SampleBundle{}, fmt.Errorf("record protocol transcript: %w", err)
+	}
+	trDigest, err := nex.ComputeProtocolV3TranscriptDigest(protoSpec, transcript)
+	if err != nil {
+		return SampleBundle{}, fmt.Errorf("compute transcript digest: %w", err)
+	}
+	bindingReq.TranscriptDigest = trDigest
+	terminal, err := nex.SignTaskTerminalBindingV3(planner.identity, bindingReq)
+	if err != nil {
+		return SampleBundle{}, fmt.Errorf("sign terminal binding: %w", err)
+	}
+	idx, err := attempts.Finalize(lease.ProtocolID, planner.public, terminal, nil, nex.TrustedSoDContextV3{})
+	if err != nil {
+		return SampleBundle{}, fmt.Errorf("finalize protocol v3: %w", err)
+	}
+
+	result, err := tasks.Finalize(lease, idx.TerminalHead, finalizeHeight)
 	if err != nil {
 		return SampleBundle{}, fmt.Errorf("finalize task: %w", err)
 	}
 
-	exported, err := tasks.ExportHandoff(claimReq, claimSig)
+	claimV3, err := nex.SignTaskClaimV3(planner.identity, nex.TaskClaimV3{
+		GoalID:             goalID,
+		TaskID:             lease.TaskID,
+		AuthorityID:        planner.public.ID(),
+		WorkerID:           worker.public.ID(),
+		RequestID:          lease.RequestID,
+		ProtocolID:         lease.ProtocolID,
+		SpecDigest:         specDigest,
+		ExpectedGeneration: lease.Generation - 1,
+		Generation:         lease.Generation,
+		LeaseUntilHeight:   lease.LeaseUntilHeight,
+	})
 	if err != nil {
-		return SampleBundle{}, fmt.Errorf("export handoff: %w", err)
+		return SampleBundle{}, fmt.Errorf("sign task claim v3: %w", err)
+	}
+	exported, err := tasks.ExportHandoffV3(claimV3, result.Head, nex.TrustedSoDContextV3{})
+	if err != nil {
+		return SampleBundle{}, fmt.Errorf("export handoff v3: %w", err)
 	}
 
 	wire, err := json.MarshalIndent(exported, "", "  ")
@@ -474,7 +510,7 @@ func BuildLocalHandoff(storeDir string, cfg DemoConfig) (SampleBundle, error) {
 	}, nil
 }
 
-// RunDemo constructs a real local Nexum v3.3.0 accepted TaskHandoff and local
+// RunDemo constructs a real local Nexum V3 accepted TaskHandoffV3 and local
 // artifact in an isolated temporary directory, verifies them through
 // VerifyFiles with the separately captured pins, and returns the validated
 // agent-report/v1 report (project="speculum").
@@ -513,7 +549,7 @@ func RunDemo() (AgentReport, error) {
 	})
 }
 
-// ExportSampleToDir writes a real locally constructed Nexum v3.3.0
+// ExportSampleToDir writes a real locally constructed Nexum V3
 // handoff.json and local artifact file into outDir (without placing the
 // coordinator pins inside the handoff bundle) and returns the paths and
 // separately recorded pins so operators can test the verify CLI directly.
