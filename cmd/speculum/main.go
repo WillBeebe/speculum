@@ -30,7 +30,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return emitError(stdout, "Missing subcommand. Run 'speculum help' for usage.", map[string]any{
-			"usage": "speculum <demo|keygen|digest|attest|verify|compare|pack|seal|inspect|witness|disclose|reproduce-handoff|pair|challenge|help>",
+			"usage": "speculum <demo|keygen|digest|attest|verify|compare|pack|seal|inspect|witness|disclose|reproduce-handoff|pair|challenge|report-sign|report-verify|help>",
 		})
 	}
 
@@ -66,6 +66,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runPair(args[1:], stdout)
 	case "challenge":
 		return runChallenge(args[1:], stdout)
+	case "report-sign":
+		return runReportSign(args[1:], stdout)
+	case "report-verify":
+		return runReportVerify(args[1:], stdout)
 	default:
 		return emitError(stdout, fmt.Sprintf("Unknown subcommand %q. Run 'speculum help' for usage.", args[0]), map[string]any{
 			"subcommand": args[0],
@@ -741,6 +745,12 @@ Usage:
   speculum reproduce-handoff --ingest --request <req.json> --result <res.json> --key <builder.pub.json> [--pretty]
   speculum pair    <demo|create|verify|rotate|quorum|quorum-verify> [flags]
   speculum challenge <demo|request|inspect|respond|verify|compare|quorum-request|quorum-respond|quorum-compare|capsule-witness> [flags]
+  speculum report-sign   --report <report.json> --key <priv.json> --trust-bundle <bundle.json> --root-key <root.pub.json>
+                         --domain <dom> --floor-seq <n> --floor-hash <sha256> --scope <scope> --audience <aud> --out-packet <pkt.json>
+  speculum report-verify --report <report.json> [--packet <pkt.json> [--proof <timeproof.json>] --trust-bundle <bundle.json>
+                         --root-key <root.pub.json> --domain <dom> --floor-seq <n> --floor-hash <sha256> --scope <scope> --audience <aud>]
+                         [--time-policy <policy.json> --root-operator <op> --signer-operator <op> --as-of <rfc3339>]
+                         [--out-verification <map.json>]
 
 Exit codes:
   0  Success / Verdict "reproduced" (agent-report status "ok")
