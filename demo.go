@@ -1,10 +1,16 @@
 package speculum
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/WillBeebe/nexum/v3/nex"
+	"github.com/WillBeebe/speculum/farifile"
+	"github.com/WillBeebe/speculum/method"
 )
 
 // DemoNegativeCheck summarizes one verified rejection check in RunDemo.
@@ -26,17 +32,39 @@ type DemoScenarioSummary struct {
 	FirstDiffOffset *int64       `json:"first_diff_offset,omitempty"`
 }
 
+// DemoFirstClassSummary summarizes the first-class Speculum capabilities
+// demonstrated offline in RunDemo: k-of-n quorum & anti-Sybil independence,
+// non-byte numerical verification, signed .faris / multi-recipient .farix
+// envelopes, and 8-state lifecycle revocation precedence.
+type DemoFirstClassSummary struct {
+	QuorumVerdict                    Verdict `json:"quorum_verdict"`
+	QuorumK                          int     `json:"quorum_k"`
+	QuorumN                          int     `json:"quorum_n"`
+	QuorumAgreeing                   int     `json:"quorum_agreeing"`
+	QuorumDistinctOperators          int     `json:"quorum_distinct_operators"`
+	QuorumDistinctHosts              int     `json:"quorum_distinct_hosts"`
+	AntiSybilRejected                bool    `json:"anti_sybil_rejected"`
+	NumericalVerdict                 Verdict `json:"numerical_verdict"`
+	NumericalPolicySHA256            string  `json:"numerical_policy_sha256"`
+	FarisVerified                    bool    `json:"faris_verified"`
+	FarixRecipientCount              int     `json:"farix_recipient_count"`
+	FarixOutsiderRejected            bool    `json:"farix_outsider_rejected"`
+	LifecycleStaleVerdict            Verdict `json:"lifecycle_stale_verdict"`
+	LifecycleRevokedOverridesExpired bool    `json:"lifecycle_revoked_overrides_expired"`
+}
+
 // DemoResult is the structured result payload emitted by `speculum demo` inside
 // the Legatus-compatible agent-report/v1 envelope.
 type DemoResult struct {
-	NexumProofMode   string              `json:"nexum_proof_mode"`
-	SourceRevision   string              `json:"source_revision"`
-	RecipeDigest     string              `json:"recipe_digest"`
-	BuilderAPublicID string              `json:"builder_a_public_id"`
-	BuilderBPublicID string              `json:"builder_b_public_id"`
-	Reproduced       DemoScenarioSummary `json:"reproduced"`
-	SignedMismatch   DemoScenarioSummary `json:"signed_mismatch"`
-	NegativeChecks   []DemoNegativeCheck `json:"negative_checks"`
+	NexumProofMode   string                 `json:"nexum_proof_mode"`
+	SourceRevision   string                 `json:"source_revision"`
+	RecipeDigest     string                 `json:"recipe_digest"`
+	BuilderAPublicID string                 `json:"builder_a_public_id"`
+	BuilderBPublicID string                 `json:"builder_b_public_id"`
+	Reproduced       DemoScenarioSummary    `json:"reproduced"`
+	SignedMismatch   DemoScenarioSummary    `json:"signed_mismatch"`
+	NegativeChecks   []DemoNegativeCheck    `json:"negative_checks"`
+	FirstClass       *DemoFirstClassSummary `json:"first_class,omitempty"`
 }
 
 // RunDemo runs a complete offline, zero-network, zero-command-execution
@@ -296,6 +324,11 @@ func RunDemo() (DemoResult, error) {
 		}
 	}
 
+	firstClass, err := runFirstClassDemo(now, sourceRev, recipePath, artAPath, artBPath, artDivergentPath, loadedPrivA, pubA, loadedPrivB, pubB)
+	if err != nil {
+		return DemoResult{}, err
+	}
+
 	return DemoResult{
 		NexumProofMode:   "nexum/v3.3.0 SignedPacket (PacketKindArtifact, Ed25519)",
 		SourceRevision:   sourceRev,
@@ -318,6 +351,279 @@ func RunDemo() (DemoResult, error) {
 			FirstDiffOffset: mismatch.SignedMismatch.FirstDiffOffset,
 		},
 		NegativeChecks: negChecks,
+		FirstClass:     &firstClass,
+	}, nil
+}
+
+func runFirstClassDemo(
+	now time.Time,
+	sourceRev, recipePath, artAPath, artBPath, artDivPath string,
+	privA PrivateKeyFile, pubA PublicKeyFile,
+	privB PrivateKeyFile, pubB PublicKeyFile,
+) (DemoFirstClassSummary, error) {
+	privC, pubC, err := GenerateKeyPair("builder-gamma", now)
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	outsider, _, err := GenerateKeyPair("outsider", now)
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	revoker, revokerPub, err := GenerateKeyPair("revoker", now)
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+
+	// 1. 2-of-3 multi-builder quorum with explicit operator & host independence.
+	byteMP := method.DefaultBytePolicy()
+	extA, err := AttestExtended(ExtendedAttestOptions{
+		Identity:       privA.Identity,
+		ArtifactPath:   artAPath,
+		ArtifactName:   "example",
+		SourceRevision: sourceRev,
+		RecipeFile:     recipePath,
+		MethodPolicy:   &byteMP,
+		OperatorID:     "op-alpha",
+		HostID:         "host-us-1",
+		Now:            now,
+	})
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	extB, err := AttestExtended(ExtendedAttestOptions{
+		Identity:       privB.Identity,
+		ArtifactPath:   artBPath,
+		ArtifactName:   "example",
+		SourceRevision: sourceRev,
+		RecipeFile:     recipePath,
+		MethodPolicy:   &byteMP,
+		OperatorID:     "op-beta",
+		HostID:         "host-eu-1",
+		Now:            now.Add(time.Second),
+	})
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	extC, err := AttestExtended(ExtendedAttestOptions{
+		Identity:       privC.Identity,
+		ArtifactPath:   artDivPath,
+		ArtifactName:   "example",
+		SourceRevision: sourceRev,
+		RecipeFile:     recipePath,
+		MethodPolicy:   &byteMP,
+		OperatorID:     "op-gamma",
+		HostID:         "host-ap-1",
+		Now:            now.Add(2 * time.Second),
+	})
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+
+	qp := QuorumPolicy{
+		Schema:               QuorumPolicySchema,
+		K:                    2,
+		N:                    3,
+		MinDistinctOperators: 2,
+		MinDistinctHosts:     2,
+		RequireDistinctKeys:  true,
+		RequireOperatorProof: true,
+		Builders: []BuilderPin{
+			{BuilderID: "builder-alpha", Role: "owner", Key: pubA.Public, OperatorID: "op-alpha", HostID: "host-us-1"},
+			{BuilderID: "builder-beta", Role: "reproducer", Key: pubB.Public, OperatorID: "op-beta", HostID: "host-eu-1"},
+			{BuilderID: "builder-gamma", Role: "witness", Key: pubC.Public, OperatorID: "op-gamma", HostID: "host-ap-1"},
+		},
+	}
+	qRep := EvaluateQuorum(QuorumOptions{
+		Policy:       qp,
+		MethodPolicy: byteMP,
+		Submissions: []BuilderSubmission{
+			{BuilderID: "builder-alpha", ExtendedAttestation: &extA, ArtifactPath: artAPath},
+			{BuilderID: "builder-beta", ExtendedAttestation: &extB, ArtifactPath: artBPath},
+			{BuilderID: "builder-gamma", ExtendedAttestation: &extC, ArtifactPath: artDivPath},
+		},
+		RequireFiles: true,
+		Now:          now.Add(time.Minute),
+	})
+	if qRep.Verdict != VerdictReproduced || qRep.AgreeingCount != 2 || qRep.DistinctOperators < 2 || qRep.DistinctHosts < 2 {
+		return DemoFirstClassSummary{}, fmt.Errorf("demo 2-of-3 quorum check failed: verdict=%s agreeing=%d", qRep.Verdict, qRep.AgreeingCount)
+	}
+
+	// Anti-Sybil negative check: distinct keys sharing one operator_id must be rejected.
+	sybilQP := QuorumPolicy{
+		Schema:               QuorumPolicySchema,
+		K:                    2,
+		N:                    2,
+		MinDistinctOperators: 2,
+		MinDistinctHosts:     2,
+		RequireDistinctKeys:  true,
+		RequireOperatorProof: true,
+		Builders: []BuilderPin{
+			{BuilderID: "sybil-1", Role: "owner", Key: pubA.Public, OperatorID: "same-op", HostID: "host-1"},
+			{BuilderID: "sybil-2", Role: "reproducer", Key: pubB.Public, OperatorID: "same-op", HostID: "host-2"},
+		},
+	}
+	antiSybilRejected := errors.Is(sybilQP.Validate(), ErrInsufficientIndependence)
+	if !antiSybilRejected {
+		return DemoFirstClassSummary{}, errors.New("demo anti-Sybil check failed: same-operator policy was not rejected")
+	}
+
+	// 2. Pre-agreed non-byte verification mode (numerical tolerance).
+	numMP, err := (MethodPolicy{
+		Schema: MethodPolicySchema,
+		Method: MethodNumerical,
+		Numerical: &NumericalTolerance{
+			MaxAbsError: 0.001,
+		},
+	}).Canonical()
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	numMPHash, err := numMP.Digest()
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	numAttA, err := AttestExtended(ExtendedAttestOptions{
+		Identity:       privA.Identity,
+		ArtifactBytes:  []byte("model-weights-a-fp32"),
+		ArtifactName:   "weights.bin",
+		SourceRevision: sourceRev,
+		RecipeFile:     recipePath,
+		MethodPolicy:   &numMP,
+		OperatorID:     "op-alpha",
+		HostID:         "host-us-1",
+		MethodEvidence: &MethodEvidence{
+			NumericMetrics: []MetricEntry{{Name: "eval_accuracy", Value: 0.9841}},
+		},
+		Now: now,
+	})
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	numAttB, err := AttestExtended(ExtendedAttestOptions{
+		Identity:       privB.Identity,
+		ArtifactBytes:  []byte("model-weights-b-fp32-different-bytes"),
+		ArtifactName:   "weights.bin",
+		SourceRevision: sourceRev,
+		RecipeFile:     recipePath,
+		MethodPolicy:   &numMP,
+		OperatorID:     "op-beta",
+		HostID:         "host-eu-1",
+		MethodEvidence: &MethodEvidence{
+			NumericMetrics: []MetricEntry{{Name: "eval_accuracy", Value: 0.9845}},
+		},
+		Now: now.Add(time.Second),
+	})
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	numQP := QuorumPolicy{
+		Schema:               QuorumPolicySchema,
+		K:                    2,
+		N:                    2,
+		MinDistinctOperators: 2,
+		MinDistinctHosts:     2,
+		RequireDistinctKeys:  true,
+		RequireOperatorProof: true,
+		Builders: []BuilderPin{
+			{BuilderID: "builder-alpha", Role: "owner", Key: pubA.Public, OperatorID: "op-alpha", HostID: "host-us-1"},
+			{BuilderID: "builder-beta", Role: "reproducer", Key: pubB.Public, OperatorID: "op-beta", HostID: "host-eu-1"},
+		},
+	}
+	numRep := EvaluateQuorum(QuorumOptions{
+		Policy:       numQP,
+		MethodPolicy: numMP,
+		Submissions: []BuilderSubmission{
+			{BuilderID: "builder-alpha", ExtendedAttestation: &numAttA},
+			{BuilderID: "builder-beta", ExtendedAttestation: &numAttB},
+		},
+		Now: now.Add(time.Minute),
+	})
+	if numRep.Verdict != VerdictReproduced {
+		return DemoFirstClassSummary{}, fmt.Errorf("demo numerical check failed: verdict=%s", numRep.Verdict)
+	}
+
+	// 3. Signed .faris and multi-recipient encrypted .farix round-trip.
+	payload := []byte("speculum-first-class-evidence-payload")
+	farisBytes, err := farifile.Sign(privA.Identity, payload, farifile.SignOptions{
+		ContentKind:  farifile.ContentKindRaw,
+		CreatedAtUTC: now,
+		ExpiresAtUTC: now.Add(24 * time.Hour),
+	})
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	sf, err := farifile.VerifySigned(farisBytes, pubA.Public, now.Add(time.Minute))
+	if err != nil || !bytes.Equal(sf.Payload, payload) {
+		return DemoFirstClassSummary{}, fmt.Errorf("demo .faris verification failed: %v", err)
+	}
+	farixBytes, err := farifile.Encrypt(privA.Identity, []nex.Public{pubB.Public, pubC.Public}, payload, farifile.EncryptOptions{
+		ContentKind:  farifile.ContentKindRaw,
+		CreatedAtUTC: now,
+		ExpiresAtUTC: now.Add(24 * time.Hour),
+	})
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	for _, rec := range []nex.Identity{privB.Identity, privC.Identity} {
+		dec, _, err := farifile.Decrypt(farixBytes, rec, pubA.Public, now.Add(time.Minute))
+		if err != nil || !bytes.Equal(dec.Payload, payload) {
+			return DemoFirstClassSummary{}, fmt.Errorf("demo .farix recipient decrypt failed: %v", err)
+		}
+	}
+	_, _, outsiderErr := farifile.Decrypt(farixBytes, outsider.Identity, pubA.Public, now.Add(time.Minute))
+	if outsiderErr == nil {
+		return DemoFirstClassSummary{}, errors.New("demo .farix outsider decryption unexpectedly succeeded")
+	}
+
+	// 4. 8-state lifecycle: stale and revoked > expired > stale precedence.
+	staleLC := EvaluateLifecycle(LifecycleOptions{
+		BaseVerdict:  VerdictReproduced,
+		CreatedAtUTC: now.Format(time.RFC3339Nano),
+		StaleReason:  "upstream dependency refreshed",
+		Now:          now.Add(time.Minute),
+	})
+	if staleLC.Verdict != VerdictStale {
+		return DemoFirstClassSummary{}, fmt.Errorf("demo stale lifecycle verdict=%s, want stale", staleLC.Verdict)
+	}
+	revRec, err := SignRevocation(revoker.Identity, RevocationPayload{
+		Schema:         RevocationPayloadSchema,
+		TargetKind:     RevocationTargetArtifactSHA256,
+		TargetValue:    extA.Payload.ArtifactSHA256,
+		Reason:         "demo security recall",
+		EffectiveAtUTC: now.Format(time.RFC3339Nano),
+	}, now)
+	if err != nil {
+		return DemoFirstClassSummary{}, err
+	}
+	revLC := EvaluateLifecycle(LifecycleOptions{
+		BaseVerdict:    VerdictReproduced,
+		ArtifactSHA256: extA.Payload.ArtifactSHA256,
+		CreatedAtUTC:   now.Format(time.RFC3339Nano),
+		ExpiresAtUTC:   now.Add(time.Minute).Format(time.RFC3339Nano),
+		StaleReason:    "also stale",
+		Revocations:    []RevocationRecord{revRec},
+		RevocationKeys: []nex.Public{revokerPub.Public},
+		Now:            now.Add(2 * time.Hour),
+	})
+	if revLC.Verdict != VerdictRevoked {
+		return DemoFirstClassSummary{}, fmt.Errorf("demo revocation precedence verdict=%s, want revoked", revLC.Verdict)
+	}
+
+	return DemoFirstClassSummary{
+		QuorumVerdict:                    qRep.Verdict,
+		QuorumK:                          qp.K,
+		QuorumN:                          qp.N,
+		QuorumAgreeing:                   qRep.AgreeingCount,
+		QuorumDistinctOperators:          qRep.DistinctOperators,
+		QuorumDistinctHosts:              qRep.DistinctHosts,
+		AntiSybilRejected:                antiSybilRejected,
+		NumericalVerdict:                 numRep.Verdict,
+		NumericalPolicySHA256:            numMPHash,
+		FarisVerified:                    true,
+		FarixRecipientCount:              2,
+		FarixOutsiderRejected:            true,
+		LifecycleStaleVerdict:            staleLC.Verdict,
+		LifecycleRevokedOverridesExpired: revLC.Verdict == VerdictRevoked,
 	}, nil
 }
 

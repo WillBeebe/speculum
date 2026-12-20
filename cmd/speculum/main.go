@@ -12,12 +12,15 @@ import (
 	"time"
 
 	"github.com/WillBeebe/speculum"
+	"github.com/WillBeebe/speculum/capsule"
+	"github.com/WillBeebe/speculum/method"
 )
 
 const (
 	exitOK             = 0
 	exitError          = 1
 	exitSignedMismatch = 2
+	exitAttention      = 3
 )
 
 func main() {
@@ -27,7 +30,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return emitError(stdout, "Missing subcommand. Run 'speculum help' for usage.", map[string]any{
-			"usage": "speculum <demo|keygen|digest|attest|verify|compare|help>",
+			"usage": "speculum <demo|keygen|digest|attest|verify|compare|pack|seal|inspect|witness|disclose|reproduce-handoff|help>",
 		})
 	}
 
@@ -47,6 +50,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runVerify(args[1:], stdout)
 	case "compare":
 		return runCompare(args[1:], stdout)
+	case "pack":
+		return runPack(args[1:], stdout)
+	case "seal":
+		return runSeal(args[1:], stdout)
+	case "inspect":
+		return runInspect(args[1:], stdout)
+	case "witness":
+		return runWitness(args[1:], stdout)
+	case "disclose":
+		return runDisclose(args[1:], stdout)
+	case "reproduce-handoff":
+		return runReproduceHandoff(args[1:], stdout)
 	default:
 		return emitError(stdout, fmt.Sprintf("Unknown subcommand %q. Run 'speculum help' for usage.", args[0]), map[string]any{
 			"subcommand": args[0],
@@ -191,6 +206,14 @@ func runAttest(args []string, stdout io.Writer) int {
 	recipeFile := fs.String("recipe-file", "", "Path to local build recipe file to hash (mutually exclusive with --recipe-digest)")
 	recipeNote := fs.String("recipe-note", "", "Optional human-readable build recipe note")
 	builderLabel := fs.String("builder", "", "Optional builder label (defaults to key label)")
+	methodKind := fs.String("method", "", "Optional verification method kind (byte|structural|behavioral|numerical|statistical|environment|provenance)")
+	methodPolicyPath := fs.String("method-policy", "", "Optional path to speculum/method-policy/v1 JSON (emits extended attestation)")
+	methodEvidencePath := fs.String("method-evidence", "", "Optional path to mode-specific MethodEvidence JSON (emits extended attestation)")
+	operatorID := fs.String("operator-id", "", "Optional explicit operator identifier (emits extended attestation)")
+	hostID := fs.String("host-id", "", "Optional explicit host identifier (emits extended attestation)")
+	isolationDomain := fs.String("isolation-domain", "", "Optional isolation domain (emits extended attestation)")
+	expiresIn := fs.String("expires-in", "", "Optional attestation validity duration (e.g. 720h; emits extended attestation)")
+	expiresAt := fs.String("expires-at", "", "Optional RFC3339Nano UTC expiry timestamp (emits extended attestation)")
 	outPath := fs.String("out", "", "Output path for signed attestation JSON")
 	force := fs.Bool("force", false, "Overwrite existing attestation file")
 	pretty := fs.Bool("pretty", false, "Pretty-print JSON output")
@@ -201,7 +224,7 @@ func runAttest(args []string, stdout io.Writer) int {
 	if fs.NArg() != 0 {
 		return emitError(stdout, "attest accepts no positional arguments.", map[string]any{"command": "attest"})
 	}
-	if err := rejectBlankExplicitFlags(fs, "key", "artifact", "artifact-name", "source-revision", "recipe-digest", "recipe-file", "recipe-note", "builder", "out"); err != nil {
+	if err := rejectBlankExplicitFlags(fs, "key", "artifact", "artifact-name", "source-revision", "recipe-digest", "recipe-file", "recipe-note", "builder", "method", "method-policy", "method-evidence", "operator-id", "host-id", "isolation-domain", "expires-in", "expires-at", "out"); err != nil {
 		return emitError(stdout, err.Error(), map[string]any{"command": "attest"})
 	}
 	if strings.TrimSpace(*outPath) == "" {
@@ -219,6 +242,91 @@ func runAttest(args []string, stdout io.Writer) int {
 	label := *builderLabel
 	if label == "" {
 		label = kf.Label
+	}
+
+	isExtended := *methodKind != "" || *methodPolicyPath != "" || *methodEvidencePath != "" ||
+		*operatorID != "" || *hostID != "" || *isolationDomain != "" ||
+		*expiresIn != "" || *expiresAt != ""
+	if isExtended {
+		now := time.Now().UTC()
+		mp := method.DefaultBytePolicy()
+		if *methodPolicyPath != "" {
+			if *methodKind != "" {
+				return emitError(stdout, "specify either --method or --method-policy, not both.", map[string]any{"command": "attest"})
+			}
+			mp, err = loadMethodPolicyFile(*methodPolicyPath)
+			if err != nil {
+				return emitError(stdout, fmt.Sprintf("Failed to load method policy: %v", err), map[string]any{"command": "attest"})
+			}
+		} else if *methodKind != "" {
+			mp, err = (speculum.MethodPolicy{
+				Schema: speculum.MethodPolicySchema,
+				Method: speculum.MethodKind(*methodKind),
+			}).Canonical()
+			if err != nil {
+				return emitError(stdout, fmt.Sprintf("Invalid --method %q: %v", *methodKind, err), map[string]any{"command": "attest"})
+			}
+		}
+		var ev *speculum.MethodEvidence
+		if *methodEvidencePath != "" {
+			ev, err = loadMethodEvidenceFile(*methodEvidencePath)
+			if err != nil {
+				return emitError(stdout, fmt.Sprintf("Failed to load method evidence: %v", err), map[string]any{"command": "attest"})
+			}
+		}
+		expires, err := parseOptionalExpiry(*expiresIn, *expiresAt, now)
+		if err != nil {
+			return emitError(stdout, err.Error(), map[string]any{"command": "attest"})
+		}
+		extEnv, err := speculum.AttestExtended(speculum.ExtendedAttestOptions{
+			Identity:        kf.Identity,
+			ArtifactPath:    *artifactPath,
+			ArtifactName:    *artifactName,
+			SourceRevision:  *sourceRev,
+			RecipeDigest:    *recipeDigest,
+			RecipeFile:      *recipeFile,
+			RecipeNote:      *recipeNote,
+			BuilderLabel:    label,
+			MethodPolicy:    &mp,
+			OperatorID:      *operatorID,
+			HostID:          *hostID,
+			IsolationDomain: *isolationDomain,
+			ExpiresAtUTC:    expires,
+			MethodEvidence:  ev,
+			Now:             now,
+		})
+		if err != nil {
+			return emitError(stdout, fmt.Sprintf("Failed to create extended attestation: %v", err), map[string]any{"command": "attest"})
+		}
+		if err := writeJSONFile(*outPath, extEnv, *pretty, *force); err != nil {
+			return emitError(stdout, fmt.Sprintf("Failed to write extended attestation: %v", err), map[string]any{"command": "attest", "out": *outPath})
+		}
+		pktHash, _ := extEnv.Proof.TryPacketHash()
+		return emitReport(stdout, speculum.AgentReport{
+			Schema:  speculum.AgentReportSchema,
+			Project: speculum.ProjectName,
+			Status:  speculum.StatusOK,
+			Summary: fmt.Sprintf("Signed extended attestation (%s) for %s (%s, %d bytes) by %s.", extEnv.Payload.Method, extEnv.Payload.ArtifactName, extEnv.Payload.ArtifactSHA256[:12], extEnv.Payload.ArtifactSize, extEnv.Payload.SignerID[:12]),
+			Result: map[string]any{
+				"command":              "attest",
+				"schema":               extEnv.Schema,
+				"out":                  *outPath,
+				"artifact_name":        extEnv.Payload.ArtifactName,
+				"artifact_sha256":      extEnv.Payload.ArtifactSHA256,
+				"artifact_size":        extEnv.Payload.ArtifactSize,
+				"source_revision":      extEnv.Payload.SourceRevision,
+				"recipe_digest":        extEnv.Payload.RecipeDigest,
+				"method":               extEnv.Payload.Method,
+				"method_policy_sha256": extEnv.Payload.MethodPolicySHA256,
+				"operator_id":          extEnv.Payload.OperatorID,
+				"host_id":              extEnv.Payload.HostID,
+				"isolation_domain":     extEnv.Payload.IsolationDomain,
+				"signer_id":            extEnv.Payload.SignerID,
+				"packet_hash":          pktHash,
+				"created_at_utc":       extEnv.Payload.CreatedAtUTC,
+				"expires_at_utc":       extEnv.Payload.ExpiresAtUTC,
+			},
+		}, *pretty, exitOK)
 	}
 
 	env, err := speculum.AttestFile(speculum.AttestOptions{
@@ -270,12 +378,22 @@ func runVerify(args []string, stdout io.Writer) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	attPath := fs.String("attestation", "", "Path to signed attestation JSON")
-	keyPath := fs.String("key", "", "Path to separately pinned public key JSON")
+	attPath := fs.String("attestation", "", "Path to signed attestation JSON (v1 or extended)")
+	capPath := fs.String("capsule", "", "Path to sealed .speculum capsule")
+	var keyPaths stringSliceFlag
+	var revPaths stringSliceFlag
+	var revKeyPaths stringSliceFlag
+	fs.Var(&keyPaths, "key", "Path to separately pinned public key JSON (repeatable for --capsule)")
+	fs.Var(&revPaths, "revocation", "Optional repeatable signed revocation JSON")
+	fs.Var(&revKeyPaths, "revocation-key", "Optional repeatable pinned revocation issuer public key JSON")
 	artifactPath := fs.String("artifact", "", "Optional path to local artifact file to check against attestation")
 	expectSource := fs.String("expect-source", "", "Optional expected source revision")
 	expectRecipeDigest := fs.String("expect-recipe-digest", "", "Optional expected 64-char lowercase hex recipe digest")
 	expectRecipeFile := fs.String("expect-recipe-file", "", "Optional expected build recipe file")
+	expectMethod := fs.String("expect-method", "", "Optional expected verification method kind")
+	expectMethodPolicySHA := fs.String("expect-method-policy-sha256", "", "Optional expected method policy SHA-256")
+	maxAgeStr := fs.String("max-age", "", "Optional maximum age duration (e.g. 24h)")
+	staleReason := fs.String("stale-reason", "", "Optional staleness invalidation reason")
 	pretty := fs.Bool("pretty", false, "Pretty-print JSON output")
 
 	if err := fs.Parse(args); err != nil {
@@ -284,13 +402,47 @@ func runVerify(args []string, stdout io.Writer) int {
 	if fs.NArg() != 0 {
 		return emitError(stdout, "verify accepts no positional arguments.", map[string]any{"command": "verify"})
 	}
-	if err := rejectBlankExplicitFlags(fs, "attestation", "key", "artifact", "expect-source", "expect-recipe-digest", "expect-recipe-file"); err != nil {
+	if err := rejectBlankExplicitFlags(fs, "attestation", "capsule", "artifact", "expect-source", "expect-recipe-digest", "expect-recipe-file", "expect-method", "expect-method-policy-sha256", "max-age", "stale-reason"); err != nil {
 		return emitError(stdout, err.Error(), map[string]any{"command": "verify"})
+	}
+
+	if *capPath != "" && *attPath != "" {
+		return emitError(stdout, "verify accepts either --capsule or --attestation, not both.", map[string]any{"command": "verify"})
+	}
+	if *capPath != "" {
+		return runVerifyCapsule(
+			*capPath, keyPaths, revPaths, revKeyPaths,
+			*expectMethod, *expectMethodPolicySHA, *expectSource, *expectRecipeDigest, *expectRecipeFile,
+			*maxAgeStr, *staleReason, *pretty, stdout,
+		)
+	}
+	if len(keyPaths) > 1 {
+		return emitError(stdout, "verify --attestation accepts at most one --key.", map[string]any{"command": "verify"})
+	}
+	singleKey := ""
+	if len(keyPaths) == 1 {
+		singleKey = keyPaths[0]
+	}
+
+	// Auto-detect extended attestation envelopes without disturbing classic v1 flow.
+	if *attPath != "" {
+		if raw, err := capsule.ReadFileSafe(*attPath, maxCLIJSONBytes); err == nil {
+			var probe struct {
+				Schema string `json:"schema"`
+			}
+			if json.Unmarshal(raw, &probe) == nil && probe.Schema == speculum.ExtendedAttestationEnvelopeSchema {
+				return runVerifyExtendedAttestation(
+					*attPath, singleKey, *artifactPath, *expectSource, *expectRecipeDigest, *expectRecipeFile,
+					*expectMethod, *expectMethodPolicySHA, *maxAgeStr, *staleReason,
+					revPaths, revKeyPaths, *pretty, stdout,
+				)
+			}
+		}
 	}
 
 	rep := speculum.VerifySingleFile(speculum.VerifySingleOptions{
 		AttestationPath:        *attPath,
-		KeyPath:                *keyPath,
+		KeyPath:                singleKey,
 		ArtifactPath:           *artifactPath,
 		ExpectedSourceRevision: *expectSource,
 		ExpectedRecipeDigest:   *expectRecipeDigest,
@@ -319,7 +471,24 @@ func runVerify(args []string, stdout io.Writer) int {
 	}, *pretty, exitOK)
 }
 
+func hasAnyFlag(args []string, names ...string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		for _, name := range names {
+			if a == "--"+name || a == "-"+name || strings.HasPrefix(a, "--"+name+"=") || strings.HasPrefix(a, "-"+name+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func runCompare(args []string, stdout io.Writer) int {
+	if hasAnyFlag(args, "quorum-policy", "submission", "attestation", "artifact-for") {
+		return runCompareQuorum(args, stdout)
+	}
 	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
@@ -514,7 +683,7 @@ func writeReportFile(path string, report speculum.AgentReport, pretty, force boo
 }
 
 func writeUsage(w io.Writer) {
-	fmt.Fprintln(w, `speculum - independent build reproduction attestations and verification
+	fmt.Fprintln(w, `speculum - independent build reproduction attestations, capsules, and verification
 
 Usage:
   speculum demo
@@ -522,21 +691,56 @@ Usage:
   speculum digest  --file <path> [--pretty]
   speculum attest  --key <priv.json> --artifact <file> --source-revision <rev>
                    (--recipe-digest <sha256> | --recipe-file <path>) --out <att.json>
-                   [--artifact-name <name>] [--builder <label>] [--recipe-note <note>] [--force] [--pretty]
-  speculum verify  --attestation <att.json> --key <pub.json>
+                   [--artifact-name <name>] [--builder <label>] [--recipe-note <note>]
+                   [--method <kind> | --method-policy <policy.json>] [--method-evidence <ev.json>]
+                   [--operator-id <id>] [--host-id <id>] [--isolation-domain <dom>]
+                   [--expires-in <dur> | --expires-at <rfc3339>] [--force] [--pretty]
+  speculum verify  (--attestation <att.json> | --capsule <bundle.speculum>) --key <pub.json>
                    [--artifact <file>] [--expect-source <rev>]
-                   [--expect-recipe-digest <sha256> | --expect-recipe-file <path>] [--pretty]
+                   [--expect-recipe-digest <sha256> | --expect-recipe-file <path>]
+                   [--expect-method <kind>] [--expect-method-policy-sha256 <sha256>]
+                   [--revocation <rev.json> --revocation-key <pub.json>]
+                   [--max-age <dur>] [--stale-reason <reason>] [--pretty]
   speculum compare --attestation-a <a.json> --key-a <pub-a.json>
                    --attestation-b <b.json> --key-b <pub-b.json>
                    [--artifact-a <file-a> --artifact-b <file-b> | --artifact <file>]
                    [--require-files] [--expect-source <rev>]
                    [--expect-recipe-digest <sha256> | --expect-recipe-file <path>]
                    [--out <report.json>] [--force] [--pretty]
+  speculum compare --quorum-policy <quorum.json> [--method-policy <method.json>]
+                   (--submission <id>=<att.json> | --attestation <att.json>)...
+                   [--artifact-for <id>=<file>]... [--require-files]
+                   [--revocation <rev.json> --revocation-key <pub.json>]
+                   [--max-age <dur>] [--stale-reason <reason>] [--out <report.json>] [--force] [--pretty]
+  speculum pack    --quorum-policy <quorum.json> --attestation <att.json>... --out <bundle.speculum>
+                   [--method-policy <method.json>] [--comparison <report.json>]
+                   [--artifact <path|name=path>]... [--interop-slsa <file>] [--interop-spdx <file>]
+                   [--interop-cyclonedx <file>] [--interop <name=path>]... [--revocation <rev.json>]...
+                   [--key <sealer.priv.json> [--detached-seal]] [--expires-in <dur>] [--retention <mode>]
+                   [--capsule-id <id>] [--force] [--pretty]
+  speculum seal    --capsule <in.speculum> --key <sealer.priv.json> --out <out.speculum>
+                   [--detached] [--expires-in <dur> | --expires-at <rfc3339>] [--retention <mode>] [--force] [--pretty]
+  speculum inspect (--capsule <bundle.speculum> | --file <path>) [--pretty]
+  speculum witness --capsule <bundle.speculum> --sealer-key <pub.json> --key <witness.priv.json>
+                   --operator-id <id> --host-id <id> --out <receipt.faris> [--isolation-domain <dom>]
+                   [--revocation <rev.json> --revocation-key <pub.json>] [--stale-reason <reason>] [--force] [--pretty]
+  speculum witness --verify-receipt <receipt.faris> --witness-key <pub.json>
+                   [--capsule <bundle.speculum> | --capsule-sha256 <sha256>] [--pretty]
+  speculum disclose --capsule <in.speculum> --source-key <pub.json> --key <sealer.priv.json>
+                   --mode <public_metadata|encrypted_recipients|slot_allowlist> --out <child.speculum>
+                   [--recipient <pub.json>]... [--allow <path>]... [--encrypt-path <path>]...
+                   [--salted] [--reason <text>] [--detached-seal] [--force] [--pretty]
+  speculum disclose --open-entry <logical-path> --capsule <bundle.speculum> --sealer-key <pub.json>
+                   --recipient-key <priv.json> --out <decrypted-file> [--sender-key <pub.json>] [--force] [--pretty]
+  speculum reproduce-handoff --emit (--source-revision <rev> (--recipe-digest <sha256> | --recipe-file <path>) | --capsule <bundle.speculum>)
+                   [--method-policy <method.json>] [--lifetime <dur>] [--out <req.json>] [--force] [--pretty]
+  speculum reproduce-handoff --ingest --request <req.json> --result <res.json> --key <builder.pub.json> [--pretty]
 
 Exit codes:
   0  Success / Verdict "reproduced" (agent-report status "ok")
-  1  Error / Verdict "unverifiable" (agent-report status "error")
+  1  Error / Verdict "unverifiable", "expired", or "revoked" (agent-report status "error")
   2  Verdict "signed_mismatch" (agent-report status "attention")
+  3  Verdict "unavailable", "inconclusive", or "stale" (agent-report status "attention")
 
 Security note:
   speculum never executes build commands or user-supplied binaries.`)

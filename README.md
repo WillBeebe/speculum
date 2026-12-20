@@ -5,14 +5,15 @@
 <h1 align="center">Speculum</h1>
 
 <p align="center">
-  <strong>Two builders. One byte-identical answer.</strong><br />
-  Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.
+  <strong>Independent reproduction, verifiable capsules, and honest verdicts.</strong><br />
+  Verify k-of-n multi-builder reproductions across pre-agreed methods, seal portable selective-disclosure <code>.speculum</code> capsules, and separate real mismatches from unverifiable, stale, expired, or revoked evidence.
 </p>
 
 <p align="center">
   <a href="https://speculum.fyi">Website</a> ·
   <a href="site/agents.md">Agent Brief</a> ·
   <a href="#quickstart-offline">Quickstart</a> ·
+  <a href="#speculum-capsules--selective-disclosure">Capsules</a> ·
   <a href="examples/handoff">Handoff Example</a> ·
   <a href="#current-limits-honest-scope">Limits</a> ·
   <a href="https://catena.fyi/#collection">Tier 1 · Catena collection</a>
@@ -27,21 +28,62 @@
   <a href="https://catena.fyi/engineering.html">Engineering</a>
 </p>
 
-`speculum` is an experimental Go 1.26 library and CLI (`github.com/WillBeebe/speculum`) for creating and verifying **independent build reproduction reports**.
+`speculum` is the Go 1.26 reproducibility and artifact integrity layer of Catena (`github.com/WillBeebe/speculum`).
 
-Two independent builders build the same source revision with the same build recipe, sign local artifact attestations using separate **Nexum v3.3.0** Ed25519 identities (`github.com/WillBeebe/nexum/v3/nex`), and a verifier compares both attestations—along with the actual local artifact files—against **separately pinned public keys**.
+Independent builders build the same source revision with the same recipe under a pre-agreed verification method policy, sign local attestations using separate **Nexum v3.3.0** Ed25519+X25519 identities (`github.com/WillBeebe/nexum/v3/nex`), and verifiers evaluate pairwise or $k$-of-$n$ multi-builder quorums with explicit operator/host independence checks, portable `.speculum` Capsules, encrypted `.farix`/`.faris` Fari files, and SLSA/in-toto/Sigstore/SPDX/CycloneDX interoperability bundles.
 
-`speculum` **never executes arbitrary commands, shell scripts, or build tools** (`os/exec` is not imported anywhere). Building happens outside `speculum`; `speculum` strictly hashes local files, signs Nexum v3.3.0 `SignedPacket` proofs, verifies pinned signatures, and classifies reproduction outcomes cleanly.
+**Zero-execution security invariant:** `speculum` **never executes arbitrary commands, shell scripts, plugins, or build tools** (`os/exec`, `plugin`, and `syscall.Exec` are strictly prohibited across the entire module and enforced by AST tests). Building happens outside `speculum` via the data-only `ExecutionProvider` handoff contract (`speculum/execution-request/v1` / `speculum/execution-result/v1`).
 
-## Verdicts & Exit Codes
+## Verdicts, Lifecycle Precedence & Exit Codes
 
-`speculum` strictly separates genuine build non-reproducibility from verification/input errors:
+`speculum` classifies every verification outcome into 8 canonical lifecycle states, enforcing strict fail-closed precedence **`revoked > expired > stale > underlying verdict`**:
 
 | Verdict | `agent-report/v1` `status` | CLI Exit Code | Meaning |
 | --- | --- | --- | --- |
-| `reproduced` | `ok` | `0` | Two distinct, separately pinned Ed25519 signers attested matching artifact digests for the same source revision and build recipe (and any supplied actual files match their attestations and are byte-for-byte identical). |
-| `signed_mismatch` | `attention` | `2` | Two distinct, separately pinned Ed25519 signers produced **valid** attestations for the same source revision and build recipe (and any supplied per-side files match their own attestations), **yet the artifacts differ**. Reports both verified digests and exact `first_diff_offset` when both files are supplied. |
-| `unverifiable` | `error` | `1` | Verification failed due to same signer (including shared Ed25519 key under different X25519 keys), wrong source revision or recipe digest, tampered envelope/proof, invalid signature, missing/malformed data, or a local file that does not match its signed attestation. |
+| `reproduced` | `ok` | `0` | Independent pinned builders satisfied quorum $k$-of-$n$ (including explicit `operator_id`/`host_id` independence) under the pre-agreed method policy for the same source revision and recipe. |
+| `signed_mismatch` | `attention` | `2` | Valid, independently signed attestations for the same source revision, recipe, and method policy **disagreed** beyond the policy's tolerance (reports verified digests and exact `first_diff_offset` for byte comparisons). |
+| `unavailable` | `attention` | `3` | Fewer than $k$ builders have submitted replies so quorum cannot yet be reached, while unsubmitted pinned builders could still satisfy $k$. |
+| `inconclusive` | `attention` | `3` | Builders responded, but metric deltas fell in an indeterminate band or below minimum statistical sample count so neither reproduction nor signed mismatch is established. |
+| `stale` | `attention` | `3` | A previously valid result was invalidated by an upstream dependency change or explicit staleness marker (`--stale-reason`). |
+| `unverifiable` | `error` | `1` | Verification failed closed due to same signer/operator/host (anti-Sybil), tampered envelope/capsule/tree, wrong source/recipe/method policy, invalid signature, missing/malformed data, or file digest mismatch. |
+| `expired` | `error` | `1` | An attestation, policy, seal, or `--max-age` validity window elapsed at evaluation UTC time (fail-closed when `now >= expires_at_utc`). |
+| `revoked` | `error` | `1` | A cryptographically verified active revocation (`speculum/revocation/v1`) invalidated the capsule, artifact, recipe, or enough builders to drop below quorum $k$. Always supersedes `expired` and `stale`. |
+
+## Core Packages & Capabilities
+
+- **`speculum` (root package)**: Pairwise `Compare` / `CompareFiles`, multi-builder $k$-of-$n$ `EvaluateQuorum` with anti-Sybil independence enforcement (distinct Ed25519 keys **never** imply distinct operators or hosts), `AttestFile` (`v1`) and `AttestExtended` (`speculum/extended-attestation/v1`), signed `RevocationRecord` (`SignRevocation` / `VerifyRevocation`), and 8-state `EvaluateLifecycle`.
+- **`speculum/method`**: Seven pre-agreed verification methods (`byte`, `structural`, `behavioral`, `numerical`, `statistical`, `environment`, `provenance`) with canonical `MethodPolicy` digests, pairwise comparison (`ComparePair`), and exact Bron-Kerbosch clique clustering (`Cluster`).
+- **`speculum/farifile`**: Canonical Fari wire file formats with strict fail-closed decoding and byte-for-byte parity with `fari/wire/file`:
+  - `.fari` — canonical UTF-8 text (`fari/file/text/v1`)
+  - `.farib` — binary framed (`FARIB1\x00\x01`)
+  - `.faris` — Ed25519 signed embedded/detached (`FARIS1\x00\x01`) with retention & expiry headers
+  - `.farix` — multi-recipient X25519 + HKDF-SHA256 + AES-256-GCM encrypted (`FARIX1\x00\x01`, sign-then-encrypt over `.faris`, up to 256 recipients)
+- **`speculum/capsule`**: Portable deterministic `.speculum` Capsule ZIP (`zip.Store`, `1980-01-01T00:00:00Z`, canonical `manifest.json` + Ed25519 `seal.faris`), selective disclosure (`public_metadata`, `encrypted_recipients`, `slot_allowlist`), independent `.faris` witness receipts (`Witness` / `VerifyWitnessReceipt`), atomic symlink-safe file I/O, and zero-`os/exec` `ExecutionProvider` handoff.
+- **`speculum/interop`**: Lossless adapters for SLSA Provenance v1.0, in-toto Statement v1 + DSSE v1 PAE, Sigstore Bundle v0.3, SPDX 2.3 / 3.0, and CycloneDX 1.5 / 1.6 SBOMs with digest-bound `SBOMBinding`.
+
+## `.speculum` Capsules & Selective Disclosure
+
+A `.speculum` Capsule is a deterministic ZIP archive (`zip.Store`, max 1024 entries / 64 MiB per entry / 128 MiB total, zero undeclared files, zero path traversal or symlinks):
+
+```text
+release.speculum
+├── manifest.json                 # speculum/capsule/v1 (commits tree_sha256 over all entries)
+├── seal.faris                    # Ed25519 .faris signature over manifest.json ("speculum-capsule")
+├── policy/method.json            # speculum/method-policy/v1
+├── policy/quorum.json            # speculum/quorum-policy/v1
+├── attestations/000_<id12>.json  # verbatim builder attestations (preserved untouched across disclosure)
+├── verdict/comparison.json       # speculum/quorum-report/v1 or speculum/comparison-report/v1
+├── artifacts/<name>              # optional build artifacts (or artifacts/<name>.farix when encrypted)
+├── interop/<doc>.json            # optional slsa-v1.json, spdx-2.3.json, cyclonedx-1.6.json
+├── revocations/<idx>_<id12>.json # optional embedded signed revocations
+└── disclosure/redactions.json    # speculum/redactions/v1 (present on derived disclosed capsules)
+```
+
+`capsule.Disclose` (and `speculum disclose`) derives a child capsule setting `parent_capsule_sha256`, preserving original `attestations/*` byte-for-byte untouched, recording commitments in `disclosure/redactions.json`, recomputing `tree_sha256`, and sealing a fresh `seal.faris`:
+
+1. **`public_metadata`**: Strips raw `artifacts/*` bytes while keeping plain or randomly salted (`--salted`) SHA-256 commitments, policies, attestations, and verdict verifiable by anyone.
+2. **`encrypted_recipients`**: Encrypts selected entries (default `artifacts/*`) into multi-recipient `.farix` files (`artifacts/<name>.farix`) readable only by authorized `--recipient` public keys (`speculum disclose --open-entry`).
+3. **`slot_allowlist`**: Retains only explicitly allowed canonical slot paths (`--allow`) plus original `attestations/*` and redacts all other entries with commitments.
 
 ## Quickstart (Offline)
 
@@ -51,165 +93,118 @@ Requires Go 1.26+. From the `speculum` directory:
 # Offline zero-flag demo (emits exactly one Legatus agent-report/v1 JSON object on stdout)
 go run ./cmd/speculum demo
 
-# Run tests and static analysis
-go test ./...
+# Run all tests (including race detector and static no-os/exec AST check) and vet
+go test -race ./...
 go vet ./...
 ```
 
-`go run ./cmd/speculum demo` creates temporary identities, recipe, and artifact files in a temporary directory, verifies a positive reproduction, verifies a separate `signed_mismatch` (with byte diff offset), runs six negative `unverifiable` checks (`same_signer`, `wrong_source_revision`, `wrong_recipe_digest`, `tampered_attestation`, `missing_data`, `local_artifact_file_mismatch`), deletes its temporary directory, and prints one `agent-report/v1` JSON object to stdout.
+`go run ./cmd/speculum demo` exercises pairwise reproduction, `signed_mismatch` (with exact byte offset), six classic `unverifiable` negative checks, 2-of-3 multi-builder quorum + anti-Sybil rejection, non-byte `numerical` verification, signed `.faris` & multi-recipient `.farix` encryption/decryption (with outsider rejection), and 8-state lifecycle revocation precedence—all offline in a temporary directory cleaned up before exit.
 
 ## CLI Reference
 
-Every non-`help` subcommand emits one `agent-report/v1` JSON object on stdout:
+Every non-`help` subcommand emits a single `agent-report/v1` JSON object on stdout:
 
 - `speculum demo` — offline end-to-end verification demonstration (no flags).
-- `speculum keygen --out-private <priv.json> --out-public <pub.json> [--label <name>] [--force] [--pretty]` — generates a Nexum v3.3.0 identity (Ed25519 signing + X25519 encryption), writes the private key with mode `0600` and pinned public key with mode `0644`.
-- `speculum digest --file <path> [--pretty]` — streams a local regular file and prints its SHA-256 digest and byte size.
-- `speculum attest --key <priv.json> --artifact <file> --source-revision <rev> (--recipe-digest <sha256> | --recipe-file <path>) --out <att.json> [--artifact-name <name>] [--builder <label>] [--recipe-note <note>] [--force] [--pretty]` — hashes the local artifact file and signs a Nexum v3.3.0 `SignedPacket` (`PacketKindArtifact`).
-- `speculum verify --attestation <att.json> --key <pub.json> [--artifact <file>] [--expect-source <rev>] [--expect-recipe-digest <sha256> | --expect-recipe-file <path>] [--pretty]` — verifies a single attestation against a pinned public key and optional local file/expectations.
-- `speculum compare --attestation-a <a.json> --key-a <pub-a.json> --attestation-b <b.json> --key-b <pub-b.json> [--artifact-a <file-a> --artifact-b <file-b> | --artifact <file>] [--require-files] [--expect-source <rev>] [--expect-recipe-digest <sha256> | --expect-recipe-file <path>] [--out <report.json>] [--force] [--pretty]` — compares two independent attestations and optional actual artifact files. Passing `--out` writes the `agent-report/v1` JSON report to disk (ready for `legatus render`).
+- `speculum keygen --out-private <priv.json> --out-public <pub.json> [--label <name>] [--force] [--pretty]` — generates a Nexum v3.3.0 Ed25519+X25519 identity (`0600` private, `0644` public).
+- `speculum digest --file <path> [--pretty]` — streams a local regular file and prints its SHA-256 digest and size.
+- `speculum attest --key <priv.json> --artifact <file> --source-revision <rev> (--recipe-digest <sha256> | --recipe-file <path>) --out <att.json> [--artifact-name <name>] [--builder <label>] [--recipe-note <note>] [--method <kind> | --method-policy <policy.json>] [--method-evidence <ev.json>] [--operator-id <id>] [--host-id <id>] [--isolation-domain <dom>] [--expires-in <dur> | --expires-at <rfc3339>] [--force] [--pretty]` — signs a classic v1 `AttestationEnvelope` or, when any method/independence/expiry flag is passed, a `speculum/extended-attestation-envelope/v1`.
+- `speculum verify (--attestation <att.json> | --capsule <bundle.speculum>) --key <pub.json>... [--artifact <file>] [--expect-source <rev>] [--expect-recipe-digest <sha256> | --expect-recipe-file <path>] [--expect-method <kind>] [--expect-method-policy-sha256 <sha256>] [--revocation <rev.json> --revocation-key <pub.json>] [--max-age <dur>] [--stale-reason <reason>] [--pretty]` — verifies a single attestation (v1 or extended) or a sealed `.speculum` capsule fail-closed against pinned key(s) and lifecycle policy.
+- `speculum compare --attestation-a <a.json> --key-a <pub-a.json> --attestation-b <b.json> --key-b <pub-b.json> [...]` — classic 2-builder comparison.
+- `speculum compare --quorum-policy <quorum.json> [--method-policy <method.json>] (--submission <id>=<att.json> | --attestation <att.json>)... [--artifact-for <id>=<file>]... [--require-files] [--revocation <rev.json> --revocation-key <pub.json>] [--max-age <dur>] [--stale-reason <reason>] [--out <report.json>] [--force] [--pretty]` — $k$-of-$n$ multi-builder quorum evaluation with explicit operator/host independence enforcement.
+- `speculum pack --quorum-policy <quorum.json> --attestation <att.json>... --out <bundle.speculum> [--method-policy <method.json>] [--comparison <report.json>] [--artifact <path|name=path>]... [--interop-slsa <file>] [--interop-spdx <file>] [--interop-cyclonedx <file>] [--interop <name=path>]... [--revocation <rev.json>]... [--key <sealer.priv.json> [--detached-seal]] [--expires-in <dur>] [--retention <mode>] [--capsule-id <id>] [--force] [--pretty]` — packs (and optionally seals) a deterministic `.speculum` capsule.
+- `speculum seal --capsule <in.speculum> --key <sealer.priv.json> --out <out.speculum> [--detached] [--expires-in <dur> | --expires-at <rfc3339>] [--retention <mode>] [--force] [--pretty]` — validates and seals a packed capsule with an Ed25519 `seal.faris`.
+- `speculum inspect (--capsule <bundle.speculum> | --file <path>) [--pretty]` — offline key-free inspection of `.speculum` capsules or `.fari`/`.farib`/`.faris`/`.farix` files.
+- `speculum witness --capsule <bundle.speculum> --sealer-key <pub.json> --key <witness.priv.json> --operator-id <id> --host-id <id> --out <receipt.faris> [...]` / `speculum witness --verify-receipt <receipt.faris> --witness-key <pub.json> [--capsule <bundle.speculum> | --capsule-sha256 <sha256>]` — signs or verifies an independent `.faris` capsule witness receipt (`speculum/capsule-witness/v1`).
+- `speculum disclose --capsule <in.speculum> --source-key <pub.json> --key <sealer.priv.json> --mode <public_metadata|encrypted_recipients|slot_allowlist> --out <child.speculum> [...]` / `speculum disclose --open-entry <logical-path> --capsule <bundle.speculum> --sealer-key <pub.json> --recipient-key <priv.json> --out <file>` — derives a selective-disclosure child capsule or decrypts and commitment-verifies one `.farix` entry.
+- `speculum reproduce-handoff --emit (...) [--out <req.json>]` / `speculum reproduce-handoff --ingest --request <req.json> --result <res.json> --key <builder.pub.json>` — emits or validates data-only `ExecutionProvider` handoff documents without executing external build commands.
 
-## Realistic Reproducible Go Build Walkthrough
+## Realistic Reproducible Go Build & Capsule Walkthrough
 
-This walkthrough builds the real `cmd/speculum` Go binary twice using deterministic Go flags (`CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, `-ldflags="-buildid="`), attests each build with an independent Ed25519 identity, verifies byte-for-byte reproduction, and then demonstrates a genuine `signed_mismatch` vs an `unverifiable` tamper check. All generated artifacts stay in a temporary directory outside the source tree.
+This walkthrough builds the real `cmd/speculum` Go binary twice with deterministic Go flags, attests each build with independent Ed25519 identities and explicit operator/host metadata, verifies 2-of-2 quorum reproduction, packs and seals a `.speculum` capsule, and derives a redacted `public_metadata` audit capsule.
 
 ```sh
 WORK="$(mktemp -d /tmp/speculum-walkthrough.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
-# 1. Generate two separate builder identities (keys pinned out-of-band)
-go run ./cmd/speculum keygen \
-  --out-private "$WORK/builder-a.private.json" \
-  --out-public  "$WORK/builder-a.public.json" \
-  --label builder-a
-
-go run ./cmd/speculum keygen \
-  --out-private "$WORK/builder-b.private.json" \
-  --out-public  "$WORK/builder-b.public.json" \
-  --label builder-b
+# 1. Generate independent builder and sealer identities (keys pinned out-of-band)
+go run ./cmd/speculum keygen --out-private "$WORK/a.priv.json" --out-public "$WORK/a.pub.json" --label builder-a
+go run ./cmd/speculum keygen --out-private "$WORK/b.priv.json" --out-public "$WORK/b.pub.json" --label builder-b
+go run ./cmd/speculum keygen --out-private "$WORK/sealer.priv.json" --out-public "$WORK/sealer.pub.json" --label sealer
 
 # 2. Record the canonical build recipe (speculum hashes it, never executes it)
-cat <<'EOF' > "$WORK/recipe.txt"
-CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=" ./cmd/speculum
-EOF
+printf 'CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=" ./cmd/speculum\n' > "$WORK/recipe.txt"
 
-# 3. Perform two independent reproducible Go builds into separate output paths
-CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=" \
-  -o "$WORK/speculum-a" ./cmd/speculum
+# 3. Perform two independent reproducible Go builds outside speculum
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=" -o "$WORK/speculum-a" ./cmd/speculum
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=" -o "$WORK/speculum-b" ./cmd/speculum
 
-CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=" \
-  -o "$WORK/speculum-b" ./cmd/speculum
+# 4. Each builder signs an attestation for the same source revision & recipe
+SRC_REV="release:speculum-v0.2.0"
+go run ./cmd/speculum attest --key "$WORK/a.priv.json" --artifact "$WORK/speculum-a" \
+  --artifact-name speculum --source-revision "$SRC_REV" --recipe-file "$WORK/recipe.txt" \
+  --out "$WORK/att-a.json"
+go run ./cmd/speculum attest --key "$WORK/b.priv.json" --artifact "$WORK/speculum-b" \
+  --artifact-name speculum --source-revision "$SRC_REV" --recipe-file "$WORK/recipe.txt" \
+  --out "$WORK/att-b.json"
 
-# 4. Each builder attests its own local binary for the same source revision & recipe
-SRC_REV="release:speculum-v0.1.0-rc1"
-
-go run ./cmd/speculum attest \
-  --key "$WORK/builder-a.private.json" \
-  --artifact "$WORK/speculum-a" \
-  --artifact-name speculum \
-  --source-revision "$SRC_REV" \
-  --recipe-file "$WORK/recipe.txt" \
-  --recipe-note "CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags=-buildid=" \
-  --out "$WORK/attest-a.json"
-
-go run ./cmd/speculum attest \
-  --key "$WORK/builder-b.private.json" \
-  --artifact "$WORK/speculum-b" \
-  --artifact-name speculum \
-  --source-revision "$SRC_REV" \
-  --recipe-file "$WORK/recipe.txt" \
-  --recipe-note "CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags=-buildid=" \
-  --out "$WORK/attest-b.json"
-
-# 5. Verifier compares both attestations AND actual binaries using pinned public keys
-#    Expects exit 0, status "ok", verdict "reproduced", files_compared: true
+# 5. Classic pairwise comparison -> exit 0, status "ok", verdict "reproduced"
 go run ./cmd/speculum compare \
-  --attestation-a "$WORK/attest-a.json" --key-a "$WORK/builder-a.public.json" \
-  --attestation-b "$WORK/attest-b.json" --key-b "$WORK/builder-b.public.json" \
-  --artifact-a "$WORK/speculum-a"       --artifact-b "$WORK/speculum-b" \
-  --require-files \
-  --expect-source "$SRC_REV" \
-  --expect-recipe-file "$WORK/recipe.txt" \
-  --out "$WORK/repro-report.json" \
-  --pretty
+  --attestation-a "$WORK/att-a.json" --key-a "$WORK/a.pub.json" \
+  --attestation-b "$WORK/att-b.json" --key-b "$WORK/b.pub.json" \
+  --artifact-a "$WORK/speculum-a"    --artifact-b "$WORK/speculum-b" \
+  --require-files --expect-source "$SRC_REV" --expect-recipe-file "$WORK/recipe.txt" \
+  --out "$WORK/repro-report.json" --pretty
 
-# 6. Simulate a genuine non-reproducible build (builder B built with different ldflags
-#    such as an embedded build-id, producing different binary bytes for the same
-#    claimed source revision & recipe) -> exit 2, status "attention", verdict "signed_mismatch"
-CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-buildid=nonrepro/1" \
-  -o "$WORK/speculum-b-divergent" ./cmd/speculum
-
-go run ./cmd/speculum attest \
-  --key "$WORK/builder-b.private.json" \
-  --artifact "$WORK/speculum-b-divergent" \
-  --artifact-name speculum \
-  --source-revision "$SRC_REV" \
-  --recipe-file "$WORK/recipe.txt" \
-  --out "$WORK/attest-b-divergent.json"
-
-go run ./cmd/speculum compare \
-  --attestation-a "$WORK/attest-a.json"           --key-a "$WORK/builder-a.public.json" \
-  --attestation-b "$WORK/attest-b-divergent.json" --key-b "$WORK/builder-b.public.json" \
-  --artifact-a "$WORK/speculum-a"                 --artifact-b "$WORK/speculum-b-divergent" \
-  --require-files \
-  --pretty || echo "compare exited with code $? (2 = signed_mismatch)"
-
-# 7. Same-signer check -> exit 1, status "error", verdict "unverifiable" (same_signer)
-go run ./cmd/speculum compare \
-  --attestation-a "$WORK/attest-a.json" --key-a "$WORK/builder-a.public.json" \
-  --attestation-b "$WORK/attest-a.json" --key-b "$WORK/builder-a.public.json" \
-  --pretty || echo "compare exited with code $? (1 = unverifiable)"
+# 6. Extended attestations (--operator-id/--host-id) + k-of-n quorum + .speculum capsule:
+#    speculum attest ... --operator-id op-alpha --host-id host-us-1 --out "$WORK/ext-a.json"
+#    speculum compare --quorum-policy "$WORK/quorum.json" --attestation "$WORK/ext-a.json" --attestation "$WORK/ext-b.json" --out "$WORK/quorum-report.json"
+#    speculum pack --quorum-policy "$WORK/quorum.json" --comparison "$WORK/quorum-report.json" --attestation "$WORK/ext-a.json" --attestation "$WORK/ext-b.json" --artifact "$WORK/speculum-a" --key "$WORK/sealer.priv.json" --out "$WORK/release.speculum"
+#    speculum disclose --capsule "$WORK/release.speculum" --source-key "$WORK/sealer.pub.json" --key "$WORK/sealer.priv.json" --mode public_metadata --salted --out "$WORK/audit.speculum"
+#    speculum verify --capsule "$WORK/audit.speculum" --key "$WORK/sealer.pub.json"
 ```
 
 ## Library Usage
 
 ```go
-privA, pubA, err := speculum.GenerateKeyPair("builder-a", time.Now().UTC())
-// ...
-envA, err := speculum.AttestFile(speculum.AttestOptions{
-    Identity:       privA.Identity,
-    ArtifactPath:   "/path/to/artifact-a",
-    ArtifactName:   "my-binary",
+// Pack, seal, verify, and selectively disclose a .speculum capsule:
+capBytes, packRes, err := capsule.Pack(capsule.PackOptions{
+    CapsuleID:      "release-2026-12",
     SourceRevision: "git:<commit-sha>",
-    RecipeFile:     "/path/to/recipe.txt",
-    BuilderLabel:   "builder-a",
+    RecipeDigest:   recipeDigest,
+    MethodPolicy:   method.DefaultBytePolicy(),
+    QuorumPolicy:   quorumPolicy,
+    QuorumReport:   &quorumReport,
+    Attestations:   attestations,
+    Artifacts:      []capsule.ArtifactInput{{Name: "app.bin", Path: "/path/to/app.bin"}},
+    Sealer:         &sealerPriv.Identity,
 })
-// ...
-report := speculum.Compare(speculum.CompareOptions{
-    AttestationA:           &envA,
-    KeyA:                   pubA.Public,
-    AttestationB:           &envB,
-    KeyB:                   pubB.Public,
-    ArtifactPathA:          "/path/to/artifact-a",
-    ArtifactPathB:          "/path/to/artifact-b",
-    RequireFiles:           true,
-    ExpectedSourceRevision: "git:<commit-sha>",
-    ExpectedRecipeFile:     "/path/to/recipe.txt",
+verifyRes, err := capsule.Verify(capBytes, capsule.VerifyOptions{
+    SealerKey: sealerPub.Public,
+})
+childBytes, _, err := capsule.Disclose(capBytes, capsule.DiscloseOptions{
+    Mode:            capsule.DiscloseEncryptedRecipients,
+    SourceSealerKey: sealerPub.Public,
+    Sealer:          sealerPriv.Identity,
+    Recipients:      []nex.Public{auditorPub.Public},
 })
 ```
 
 ## Current Limits (Honest Scope)
 
-- **Experimental software**: Not audited for production release-signing or high-assurance custody.
-- **Local filesystem key storage**: Private keys are stored as `0600` JSON files on disk; there is no HSM, YubiKey, KMS, or encrypted passphrase protection yet.
-- **Out-of-band key pinning**: Verifiers must obtain and pin `PublicKeyFile` records out-of-band. There is no key discovery, rotation chain, transparency log, or revocation check in this milestone.
-- **Pairwise (2-builder) comparisons only**: `Compare` evaluates two builders (`A` and `B`). Multi-builder $k$-of-$n$ quorum policies are not implemented yet.
-- **No build-environment isolation**: Because `speculum` never executes commands, it cannot prove that two builders actually ran on separate machines or clean toolchains—it proves cryptographic identity separation, recipe/source agreement, and byte equality of attested artifacts.
-- **Single-file artifacts**: Attestations target one regular file at a time (directories and symlinks are rejected). Multi-file release bundles should be packaged into a deterministic archive before attesting.
+- **Experimental software**: Not yet externally audited for high-assurance release custody.
+- **Local filesystem key storage**: Private keys are stored as `0600` JSON files on disk; HSM, KMS, and YubiKey backends are out of scope in this release.
+- **Out-of-band key pinning**: Verifiers must obtain and pin builder/sealer/revocation-issuer public keys out-of-band; transparency-log key discovery and certificate chain rotation are not yet automated.
+- **External build execution boundary**: Because `speculum` strictly prohibits `os/exec`, host/operator isolation claims (`operator_id`, `host_id`, `isolation_domain`) are verified against pinned policy and signed attestations/receipts rather than attested by hardware TEEs inside `speculum`.
 
-## Integration Roadmap (Nexum / Comlink / Nectere)
+## Catena Integration
 
-- **Nexum (`github.com/WillBeebe/nexum/v3`)**:
-  - *Implemented today*: Uses `nex.NewIdentity`, `nex.Identity`, `nex.Public` (`ID()`, `Validate()`), `nex.PacketGenesisHash`, `nex.SignPacket`, and `nex.VerifyPacket` (`PacketKindArtifact`) for domain-separated Ed25519 attestation proofs.
-  - *Planned next*: Package $k$-of-$n$ reproduction attestations and comparison reports into `nex.PacketStreamBuilder` / `nex.PacketStreamSeal` Merkle-committed release bundles, submit verified `ComparisonReport` digests into `nex.EvidenceManifest` records for `nex.Accord` release-approval votes, and support `github.com/WillBeebe/nexum/v3/identity` bound builder credentials with expiration and revocation checks.
-- **Comlink**:
-  - *Implemented today*: Attestations and pinned keys are exchanged locally as files.
-  - *Planned next*: Transport signed `AttestationEnvelope` packets and pinned `nex.Public` identities across Comlink v3 peer channels so remote independent rebuilders can publish attestations directly to verifiers without a central CI intermediary.
-- **Nectere**:
-  - *Implemented today*: All CLI commands emit Legatus-compatible `agent-report/v1` JSON (`ok` / `attention` / `error`), so `speculum compare --out` integrates directly with `legatus render` and `legatus validate`.
-  - *Planned next*: Wire `speculum attest` and `speculum compare` into Nectere independent witness workflows (`nex_work_report` + `nex_witness_review`) so two isolated swarm workers must independently reproduce a binary before an `Accord` gate permits public release.
+- **Nexum (`github.com/WillBeebe/nexum/v3`)**: Uses `nex.Identity`, `nex.Public`, and `nex.SignPacket`/`nex.VerifyPacket` (`PacketKindArtifact`) for Ed25519 attestation proofs, alongside `.faris`/`.farix` envelopes sharing the exact `fari/wire/file` wire specification.
+- **Testis**: Verifies `.speculum` capsules and emits signed `.faris` capsule witness replies for quorum witnesses.
+- **Vestigium**: Ingests `.speculum` capsules and witness receipts and propagates `stale`/`expired`/`revoked` lifecycle invalidation.
+- **Legatus**: Consumes `agent-report/v1` JSON outputs, `.speculum` capsules, and historical comparisons for reproduction exploration.
+- **Nectere (`internal/reproduction`)**: Evaluates declarative `ReproductionSpec` policies, `.speculum` capsules, and signed `.faris` witness receipts natively with anti-Sybil operator/host independence checks.
 
-## Verify a Nexum handoff
+## Verify a Nexum Handoff
 
 The [handoff example](examples/handoff/README.md) checks a signed Nexum result and the bytes of its local artifact. It runs in its own module.
 
@@ -217,14 +212,6 @@ The [handoff example](examples/handoff/README.md) checks a signed Nexum result a
 cd examples/handoff
 go run ./cmd/handoff demo
 ```
-
-## Ecosystem
-
-Run `go run ./cmd/speculum demo` to print an example report for [Legatus](https://github.com/WillBeebe/legatus).
-
-The [Catena roadmap](https://github.com/WillBeebe/catena/blob/main/ROADMAP.md) covers signed agreements, encrypted calls with [Comlink](https://github.com/WillBeebe/comlink), and coordinated work with [Nectere](https://github.com/WillBeebe/nectere).
-
-The [Cogitamus research project](https://cogitamus.fyi/) tests whether a frozen listener can use four examples from two teachers to solve new problems. [Cogito](https://cogitamus.fyi/#cogito) is the individual model that chooses one question before selecting a patch.
 
 ## Website
 

@@ -678,6 +678,22 @@ func TestRunDemo(t *testing.T) {
 			t.Fatalf("demo negative check failed: %+v", nc)
 		}
 	}
+	if res.FirstClass == nil {
+		t.Fatalf("expected FirstClass summary in RunDemo result")
+	}
+	fc := res.FirstClass
+	if fc.QuorumVerdict != speculum.VerdictReproduced || fc.QuorumK != 2 || fc.QuorumN != 3 || fc.QuorumAgreeing != 2 || fc.QuorumDistinctOperators < 2 || fc.QuorumDistinctHosts < 2 {
+		t.Fatalf("unexpected FirstClass quorum summary: %+v", fc)
+	}
+	if !fc.AntiSybilRejected || fc.NumericalVerdict != speculum.VerdictReproduced || fc.NumericalPolicySHA256 == "" {
+		t.Fatalf("unexpected FirstClass independence/numerical summary: %+v", fc)
+	}
+	if !fc.FarisVerified || fc.FarixRecipientCount != 2 || !fc.FarixOutsiderRejected {
+		t.Fatalf("unexpected FirstClass farifile summary: %+v", fc)
+	}
+	if fc.LifecycleStaleVerdict != speculum.VerdictStale || !fc.LifecycleRevokedOverridesExpired {
+		t.Fatalf("unexpected FirstClass lifecycle summary: %+v", fc)
+	}
 }
 
 func assertUnverifiable(t *testing.T, rep speculum.ComparisonReport, want speculum.ReasonCode) {
