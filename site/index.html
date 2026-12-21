@@ -1,48 +1,55 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#080b13" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)">
-<title>Speculum — Two builders, one byte-identical answer</title>
-<meta name="description" content="Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.">
+<meta name="theme-color" content="#e7edf1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1522" media="(prefers-color-scheme: dark)">
+<title>Speculum — The optical bench · Independent build reproduction</title>
+<meta name="description" content="I built it here. You built it there. Byte for byte. Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.">
 <link rel="canonical" href="https://speculum.fyi/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://speculum.fyi/">
-<meta property="og:title" content="Speculum — Two builders, one byte-identical answer">
-<meta property="og:description" content="Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.">
+<meta property="og:title" content="Speculum — The optical bench · Independent build reproduction">
+<meta property="og:description" content="I built it here. You built it there. Byte for byte. Compare two independently signed builds of the same source and recipe, and tell a real mismatch apart from evidence that cannot be verified.">
 <meta property="og:image" content="https://speculum.fyi/favicon.png">
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/svg+xml" href="./favicon.svg">
 <link rel="icon" type="image/png" href="./favicon.png" sizes="128x128">
 <link rel="icon" href="./favicon.ico" sizes="any">
 <link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./identity.css">
 <script src="./site.js" defer></script>
+<script src="./identity.js" defer></script>
 </head>
 <body>
-<div class="site" data-page="lead" data-name="Speculum" data-default="verdict" style="--accent-l:#0b6672;--accent-d:#8fe0ea;--second-l:#5842b8;--second-d:#b6a4ff">
+<div class="site cid-has-world" data-page="lead" data-name="Speculum" data-default="verdict">
 <a href="#main" class="skip">Skip to content</a>
-<div class="rail"><nav class="wrap network" aria-label="Ecosystem">
-  <a href="https://catena.fyi/">Catena</a>
+<div class="rail"><nav class="wrap network" aria-label="Catena ecosystem">
+  <a href="https://catena.fyi/">Catena 1.0</a>
   <a href="https://comlink.fyi/">Comlink</a>
   <a href="https://nexum.fyi/">Nexum</a>
   <a href="https://fari.fyi/">Fari</a>
   <a href="https://nectere.fyi/">Nectere</a>
+  <a href="https://vestigium.fyi/">Vestigium</a>
   <a class="engineering" href="https://catena.fyi/engineering.html">Engineering</a>
+  <a href="https://catena.fyi/atlas.html">Atlas</a>
   <a href="https://catena.fyi/#collection">Collection</a>
   <a href="https://github.com/WillBeebe/speculum" target="_blank" rel="noopener">GitHub ↗</a>
+  <button type="button" class="cid-eco-toggle" data-eco-theme-toggle aria-pressed="false" hidden>Dark mode</button>
 </nav></div>
+<div class="cid-world" data-world="speculum">
 <header><div class="wrap top">
 <a class="brand" href="#reproduction" aria-label="Speculum home">
-<svg aria-hidden="true" width="34" height="34" viewBox="0 0 36 36" fill="none" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round"><path class="mk-a" d="M14.5 8v20L4 18Z"/><path class="mk-b" d="M21.5 8v20L32 18Z"/></svg>speculum</a>
+<img src="./logo.svg" width="34" height="34" alt="" aria-hidden="true"><span>speculum</span><span class="cid-brand-tag">08 · Mirror</span></a>
 <nav class="primary" aria-label="Speculum">
   <a href="#reproduction">Reproduction</a><a href="#inspector">Inspector</a><a href="#guide">Guide</a>
 </nav>
 <a class="action" data-brief href="./agents.md"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="7" width="11" height="11" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h8a1 1 0 0 1 1 1v1"/></svg>Copy setup brief</a>
 </div></header>
-<div class="wrap shell">
+<div class="shell">
+<div class="wrap">
 <div role="status" class="copy-status"></div>
 <textarea id="agent-instructions" class="brief-field" hidden readonly aria-label="Setup brief"># Try Speculum locally
 
@@ -90,10 +97,49 @@ go run ./cmd/speculum compare \
 Speculum never executes commands, shell scripts or build tools. Pin each builder’s public key out of band before relying on a comparison.
 </textarea>
 <noscript><p>Read the walkthrough below or <a href="./agents.md">open the setup brief</a>. The interactive checks need JavaScript.</p></noscript>
+</div>
 <main id="main" tabindex="-1">
 <section class="view" id="reproduction" aria-label="Reproduction">
-  <div class="eyebrow lead">Go library &amp; CLI &nbsp; / &nbsp; Tier 1</div>
-  <h1 tabindex="-1">Two builders. One byte-identical answer.</h1>
+  <section class="cid-hero" aria-labelledby="cid-speculum-title">
+    <div class="cid-hero-in">
+      <div>
+        <div class="cid-eyebrow">
+          <span class="cid-pill">08 · spe·cu·lum (mirror)</span>
+          <span>Companion · The optical bench</span>
+        </div>
+        <h1 id="cid-speculum-title" class="cid-title" tabindex="-1">Speculum</h1>
+        <p class="cid-headline">I built it here. You built it there.</p>
+        <div class="cid-lead">
+          <p>Same source. Same recipe. Independent machines.</p>
+          <p>We each sign our own result. The two builds match, byte for byte.</p>
+          <p>“So the program works?” — <em>That’s a different test.</em></p>
+        </div>
+        <p class="cid-turn">Keep mismatch and missing evidence distinct: <strong>These differ</strong> versus <strong>I can’t verify this pair</strong>.</p>
+        <div class="cid-hero-links">
+          <a class="cid-btn cid-btn-strong" href="#reproduction-bench">Compare builds ↓</a>
+          <a class="cid-btn" href="#inspector">Inspect evidence →</a>
+          <a class="cid-btn" href="https://catena.fyi/instantia/">Test behavior in Instantia ↗</a>
+          <a class="cid-btn" href="https://vestigium.fyi/">Follow trace in Vestigium ↗</a>
+        </div>
+        <div class="cid-device-row">
+          <span class="cid-device-mark" data-cid-device="speculum"></span>
+          <div class="cid-device-meta"><strong>Twin prisms</strong> · Reproduction comparison handle</div>
+        </div>
+      </div>
+      <div class="cid-stage-card">
+        <div class="cid-stage-head">
+          <h2>Sweep the seam</h2>
+          <span class="cid-mono">08 · Optical bench</span>
+        </div>
+        <p class="cid-stage-help">Sweep toward the right to find a displaced stroke. Remove the second record: a missing comparison is different from a mismatch.</p>
+        <div data-cid-mount="speculum"></div>
+        <noscript><div class="cid-noscript"><strong>Speculum — The optical bench:</strong> Sweep the seam. Sweep toward the right to find a displaced stroke. Remove the second record: a missing comparison is different from a mismatch. Keep mismatch and missing evidence distinct: These differ versus I can&#x27;t verify this pair.</div></noscript>
+      </div>
+    </div>
+  </section>
+  <div class="wrap cid-bench-wrap" id="reproduction-bench">
+  <div class="eyebrow lead">Go library &amp; CLI &nbsp; / &nbsp; Tier 1 &nbsp; / &nbsp; speculum/capsule</div>
+  <h2 class="cid-section-title">Two builders. One byte-identical answer.</h2>
   <p class="deck">Speculum compares two independently signed builds of the same source and recipe. It tells a real mismatch apart from evidence it cannot verify, and it never runs a build itself.</p>
   <div class="panel">
     <div class="bar between">
@@ -186,9 +232,10 @@ Speculum never executes commands, shell scripts or build tools. Pin each builder
   </div>
   <div class="foot between"><a href="https://github.com/WillBeebe/speculum/tree/main/examples/handoff" target="_blank" rel="noopener">View the handoff example ↗</a><a href="#guide">Run it locally →</a></div>
   <div class="features"><div><h3>Three verdicts, kept apart</h3><p><code>reproduced</code>, <code>signed_mismatch</code> and <code>unverifiable</code> have separate exit codes. A broken signature never looks like a build difference.</p></div><div><h3>It hashes. It never builds.</h3><p>Speculum imports no <code>os/exec</code>. It hashes local files, signs attestations and verifies pinned signatures.</p></div><div><h3>Keys pinned out of band</h3><p>The verifier pins each builder’s public key separately. One signer attesting twice is unverifiable.</p></div></div>
+  </div>
 </section>
 
-<section class="view" id="inspector" aria-label="Inspector">
+<section class="view wrap" id="inspector" aria-label="Inspector">
   <h1 tabindex="-1">Inspect the comparison.</h1>
   <p class="deck">See what each builder signed and how the verdict was reached. Change a byte in the recipe to see why both builders must hash the same one.</p>
   <div class="panel">
@@ -251,7 +298,7 @@ Speculum never executes commands, shell scripts or build tools. Pin each builder
   <div class="notes"><details><summary>What does the demo check?</summary><p>One positive reproduction, one signed mismatch with a byte offset, and six unverifiable cases: same signer, wrong source revision, wrong recipe digest, tampered attestation, missing data and a local file that does not match its attestation.</p></details><details><summary>What does a match not prove?</summary><p>Speculum proves identity separation, agreement on source and recipe, and byte equality. It cannot prove the builders ran on separate machines or clean toolchains, because it never executes anything.</p></details><details><summary>Where does Speculum fit?</summary><p>Speculum includes identity pairing (<code>speculum/tessera</code>), challenge-bound witness replies (<code>speculum/witness</code>), k-of-n quorums, and portable <code>.speculum</code> capsules. Nectere uses Speculum for signed reproducible build replies and compute evidence envelopes.</p></details><details><summary>What are the limits?</summary><p>Private keys are owner-only JSON files on disk, and verifiers pin builder, sealer, and revocation public keys out of band.</p></details></div>
 </section>
 
-<section class="view" id="guide" aria-label="Guide">
+<section class="view wrap" id="guide" aria-label="Guide">
   <div class="opening">
     <div>
       <div class="eyebrow">Speculum &nbsp; / &nbsp; Quick start</div>
@@ -324,16 +371,19 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags=&quot;-buildid=&quot; 
   -o &quot;$WORK/speculum-a&quot; ./cmd/speculum</code></pre><button class="small interactive" type="button" data-copy>Copy</button></div></details><details><summary>What do the exit codes mean?</summary><p>0 is <code>reproduced</code>. 2 is <code>signed_mismatch</code>: both signatures are valid and the artifacts differ. 1 is <code>unverifiable</code>.</p></details></div>
 </section>
 </main>
-<footer class="between"><nav class="network" aria-label="Resources">
-  <a href="https://catena.fyi/">Catena</a>
+<footer class="wrap between"><nav class="network" aria-label="Resources">
+  <a href="https://catena.fyi/">Catena 1.0</a>
   <a href="https://comlink.fyi/">Comlink</a>
   <a href="https://nexum.fyi/">Nexum</a>
   <a href="https://fari.fyi/">Fari</a>
   <a href="https://nectere.fyi/">Nectere</a>
+  <a href="https://vestigium.fyi/">Vestigium</a>
+  <a href="https://catena.fyi/instantia/">Instantia</a>
   <a href="https://cogitamus.fyi/" target="_blank" rel="noopener">Cogitamus research ↗</a>
   <a href="https://github.com/WillBeebe/speculum" target="_blank" rel="noopener">GitHub ↗</a>
   <a href="./agents.md">agents.md</a>
-</nav><span>Tier 1 · pairwise</span></footer>
+</nav><span class="cid-footer-device"><span data-cid-device="speculum"></span><span>Tier 1 · pairwise · 08 Speculum</span></span></footer>
+</div>
 </div>
 </div>
 </body>

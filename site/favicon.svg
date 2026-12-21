@@ -1,12 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" fill="none" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round">
-  <style>
-    .a { stroke: #0b6672; }
-    .b { stroke: #5842b8; }
-    @media (prefers-color-scheme: dark) {
-      .a { stroke: #8fe0ea; }
-      .b { stroke: #b6a4ff; }
-    }
-  </style>
-  <path class="a" d="M14.5 8v20L4 18Z"/>
-  <path class="b" d="M21.5 8v20L32 18Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="Speculum"><title>Speculum</title><rect x="2.60" y="2.60" width="58.80" height="58.80" rx="14" fill="#e7edf1" stroke="#121f30" stroke-width="3.2"/><polygon points="27,13 10,32 27,51" fill="#121f30"/><polygon points="37,13 54,32 37,51" fill="#3e5c7a"/><line x1="32" y1="8" x2="32" y2="56" stroke="#1464dc" stroke-width="5.4" stroke-linecap="round"/></svg>

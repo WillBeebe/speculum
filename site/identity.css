@@ -1,0 +1,726 @@
+/* Catena 1.0 bespoke world stylesheet — 08 Speculum (The optical bench) */
+/* Signature polarity: light. Zero external fonts, zero imports. */
+
+[data-world="speculum"] {
+  --cid-bg: #e7edf1;
+  --cid-surface: #f5f8fa;
+  --cid-surface-alt: #d8e2e9;
+  --cid-ink: #121f30;
+  --cid-ink-muted: #455a70;
+  --cid-accent: #1464dc;
+  --cid-accent-2: #3e5c7a;
+  --cid-accent-ink: #ffffff;
+  --cid-link: #0f50b5;
+  --cid-highlight: #1464dc;
+  --cid-border: #b9c8d4;
+  --cid-border-strong: #1464dc;
+  --bg: #e7edf1;
+  --bg-canvas: #e7edf1;
+  --bg-panel: #f5f8fa;
+  --bg-card: #f5f8fa;
+  --bg-sec: #d8e2e9;
+  --surface: #f5f8fa;
+  --paper: #e7edf1;
+  --fg: #121f30;
+  --fg-dim: #455a70;
+  --fg-mute: #455a70;
+  --ink: #121f30;
+  --ink-dim: #455a70;
+  --ink-mute: #455a70;
+  --accent: #1464dc;
+  --second: #3e5c7a;
+  --line: #b9c8d4;
+  --line-hi: #1464dc;
+  --border: #b9c8d4;
+  --cid-font-display: 'Adwaita Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, Helvetica, sans-serif;
+  --cid-font-body: 'Adwaita Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, Helvetica, sans-serif;
+  --cid-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Courier New', monospace;
+  --cid-display-weight: 400;
+  --cid-display-style: normal;
+  --cid-display-tracking: 0.10em;
+  background-color: var(--cid-bg);
+  color: var(--cid-ink);
+  font-family: var(--cid-font-body);
+  min-height: 100%;
+}
+
+[data-world="speculum"][data-theme="dark"]:not([data-world-mode="native"]),
+:where(:root[data-theme="dark"][data-cid-user-theme="true"]) [data-world="speculum"]:not([data-world-mode="native"]),
+[data-world="speculum"][data-world-mode="alt"] {
+  --cid-bg: #0b1522;
+  --cid-surface: #122134;
+  --cid-surface-alt: #192d46;
+  --cid-ink: #e7edf1;
+  --cid-ink-muted: #9cb3c9;
+  --cid-accent: #5aa0ff;
+  --cid-accent-2: #8fb7dc;
+  --cid-accent-ink: #0b1522;
+  --cid-link: #73b0ff;
+  --cid-highlight: #5aa0ff;
+  --cid-border: #27415e;
+  --cid-border-strong: #5aa0ff;
+  --bg: #0b1522;
+  --bg-canvas: #0b1522;
+  --bg-panel: #122134;
+  --bg-card: #122134;
+  --bg-sec: #192d46;
+  --surface: #122134;
+  --paper: #0b1522;
+  --fg: #e7edf1;
+  --fg-dim: #9cb3c9;
+  --fg-mute: #9cb3c9;
+  --ink: #e7edf1;
+  --ink-dim: #9cb3c9;
+  --ink-mute: #9cb3c9;
+  --accent: #5aa0ff;
+  --second: #8fb7dc;
+  --line: #27415e;
+  --line-hi: #5aa0ff;
+  --border: #27415e;
+}
+
+[data-world="speculum"][data-world-mode="native"] {
+  --cid-bg: #e7edf1;
+  --cid-surface: #f5f8fa;
+  --cid-surface-alt: #d8e2e9;
+  --cid-ink: #121f30;
+  --cid-ink-muted: #455a70;
+  --cid-accent: #1464dc;
+  --cid-accent-2: #3e5c7a;
+  --cid-accent-ink: #ffffff;
+  --cid-link: #0f50b5;
+  --cid-highlight: #1464dc;
+  --cid-border: #b9c8d4;
+  --cid-border-strong: #1464dc;
+  --bg: #e7edf1;
+  --bg-canvas: #e7edf1;
+  --bg-panel: #f5f8fa;
+  --bg-card: #f5f8fa;
+  --bg-sec: #d8e2e9;
+  --surface: #f5f8fa;
+  --paper: #e7edf1;
+  --fg: #121f30;
+  --fg-dim: #455a70;
+  --fg-mute: #455a70;
+  --ink: #121f30;
+  --ink-dim: #455a70;
+  --ink-mute: #455a70;
+  --accent: #1464dc;
+  --second: #3e5c7a;
+  --line: #b9c8d4;
+  --line-hi: #1464dc;
+  --border: #b9c8d4;
+}
+
+[data-world="speculum"][data-world-mode="alt"] {
+  --cid-bg: #0b1522;
+  --cid-surface: #122134;
+  --cid-surface-alt: #192d46;
+  --cid-ink: #e7edf1;
+  --cid-ink-muted: #9cb3c9;
+  --cid-accent: #5aa0ff;
+  --cid-accent-2: #8fb7dc;
+  --cid-accent-ink: #0b1522;
+  --cid-link: #73b0ff;
+  --cid-highlight: #5aa0ff;
+  --cid-border: #27415e;
+  --cid-border-strong: #5aa0ff;
+  --bg: #0b1522;
+  --bg-canvas: #0b1522;
+  --bg-panel: #122134;
+  --bg-card: #122134;
+  --bg-sec: #192d46;
+  --surface: #122134;
+  --paper: #0b1522;
+  --fg: #e7edf1;
+  --fg-dim: #9cb3c9;
+  --fg-mute: #9cb3c9;
+  --ink: #e7edf1;
+  --ink-dim: #9cb3c9;
+  --ink-mute: #9cb3c9;
+  --accent: #5aa0ff;
+  --second: #8fb7dc;
+  --line: #27415e;
+  --line-hi: #5aa0ff;
+  --border: #27415e;
+}
+
+[data-world="speculum"] h1,
+[data-world="speculum"] h2,
+[data-world="speculum"] .cid-title {
+  font-family: var(--cid-font-display);
+  font-weight: var(--cid-display-weight);
+  font-style: var(--cid-display-style);
+  letter-spacing: var(--cid-display-tracking);
+  color: var(--cid-ink);
+}
+
+[data-world="speculum"] code,
+[data-world="speculum"] pre,
+[data-world="speculum"] .mono,
+[data-world="speculum"] .cid-mono {
+  font-family: var(--cid-font-mono);
+}
+
+[data-world="speculum"] a {
+  color: var(--cid-link);
+}
+
+[data-world="speculum"] a:focus-visible,
+[data-world="speculum"] button:focus-visible,
+[data-world="speculum"] input:focus-visible,
+[data-world="speculum"] select:focus-visible {
+  outline: 3px solid var(--cid-highlight);
+  outline-offset: 3px;
+}
+
+[data-world="speculum"] .cid-hero {
+  background: var(--cid-bg);
+  color: var(--cid-ink);
+  padding: clamp(24px, 3.8vw, 52px) clamp(16px, 3vw, 40px);
+  border-bottom: 1px solid var(--cid-border);
+}
+
+[data-world="speculum"] .cid-hero-in {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
+  gap: clamp(20px, 3.2vw, 48px);
+  align-items: start;
+}
+
+[data-world="speculum"] .cid-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-family: var(--cid-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cid-ink-muted);
+}
+
+[data-world="speculum"] .cid-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cid-border-strong);
+  background: var(--cid-surface-alt);
+  color: var(--cid-ink);
+  font-weight: 700;
+}
+
+[data-world="speculum"] .cid-title {
+  margin: 0 0 14px;
+  font-size: clamp(30px, 4.2vw, 56px);
+  line-height: 1.04;
+}
+
+[data-world="speculum"] .cid-headline {
+  margin: 0 0 14px;
+  font-family: var(--cid-font-display);
+  font-size: clamp(19px, 2vw, 25px);
+  line-height: 1.28;
+  color: var(--cid-ink);
+}
+
+[data-world="speculum"] .cid-lead {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 18px;
+  max-width: 58ch;
+  font-size: 15.5px;
+  line-height: 1.58;
+  color: var(--cid-ink-muted);
+}
+
+[data-world="speculum"] .cid-lead p {
+  margin: 0;
+}
+
+[data-world="speculum"] .cid-turn {
+  margin: 0 0 18px;
+  padding: 12px 15px;
+  border-left: 3px solid var(--cid-accent);
+  background: var(--cid-surface);
+  color: var(--cid-ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+[data-world="speculum"] .cid-stage-card {
+  background: var(--cid-surface);
+  border: 1px solid var(--cid-border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+[data-world="speculum"] .cid-stage-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+[data-world="speculum"] .cid-stage-head h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+[data-world="speculum"] .cid-stage-help {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--cid-ink-muted);
+}
+
+[data-world="speculum"] .cid-stage {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--cid-border);
+  user-select: none;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+
+[data-world="speculum"] .cid-stage.cid-drag {
+  cursor: ew-resize;
+}
+
+[data-world="speculum"] .cid-stage.cid-hold {
+  touch-action: none;
+}
+
+[data-world="speculum"] .cid-stage svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 5 / 3;
+}
+
+[data-world="speculum"] .cid-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+[data-world="speculum"] .cid-btn {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 15px;
+  border: 1.5px solid var(--cid-border-strong);
+  border-radius: 7px;
+  background: var(--cid-surface-alt);
+  color: var(--cid-ink);
+  font-family: var(--cid-font-body);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+[data-world="speculum"] .cid-btn:hover {
+  border-color: var(--cid-accent);
+  background: var(--cid-bg);
+}
+
+[data-world="speculum"] .cid-btn[aria-pressed="true"],
+[data-world="speculum"] .cid-btn.cid-btn-strong {
+  background: var(--cid-accent);
+  color: var(--cid-accent-ink);
+  border-color: var(--cid-accent);
+}
+
+[data-world="speculum"] .cid-btn-reset {
+  margin-left: auto;
+  border-style: dashed;
+  background: transparent;
+}
+
+[data-world="speculum"] .cid-slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--cid-ink);
+}
+
+[data-world="speculum"] .cid-slider input {
+  flex: 1;
+  min-width: 100px;
+  height: 44px;
+  accent-color: var(--cid-accent);
+  cursor: ew-resize;
+}
+
+[data-world="speculum"] .cid-slider output {
+  font-family: var(--cid-font-mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--cid-link);
+  white-space: nowrap;
+}
+
+[data-world="speculum"] .cid-reply {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--cid-surface-alt);
+  border: 1px solid var(--cid-border);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--cid-ink);
+}
+
+[data-world="speculum"] .cid-disclosure {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cid-ink-muted);
+}
+
+[data-world="speculum"] .cid-device-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--cid-border);
+}
+
+[data-world="speculum"] .cid-device-mark svg {
+  display: block;
+  width: 68px;
+  height: auto;
+}
+
+[data-world="speculum"] .cid-device-meta {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--cid-ink-muted);
+}
+
+[data-world="speculum"] .cid-device-meta strong {
+  color: var(--cid-ink);
+}
+
+[data-world="speculum"] .cid-noscript {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--cid-border-strong);
+  border-radius: 8px;
+  background: var(--cid-surface-alt);
+  color: var(--cid-ink);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+/* Harmonize host site sections inside [data-world] without overriding .bp-sheet blueprints */
+[data-world="speculum"] .card,
+[data-world="speculum"] .panel,
+[data-world="speculum"] .box,
+[data-world="speculum"] pre {
+  background-color: var(--cid-surface);
+  border-color: var(--cid-border);
+  color: var(--cid-ink);
+}
+
+[data-world="speculum"] {
+  background-image:
+    repeating-linear-gradient(90deg, rgba(18, 31, 48, 0.04) 0 1px, transparent 1px 40px);
+}
+[data-world="speculum"] .cid-stage-card {
+  border: 1px solid var(--cid-border-strong);
+  border-radius: 4px;
+}
+[data-world="speculum"] .cid-title {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 960px) {
+  [data-world="speculum"] .cid-hero-in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-world="speculum"] *,
+  [data-world="speculum"] *::before,
+  [data-world="speculum"] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ── Speculum Host Site World Takeover (08 · The optical bench) ── */
+.cid-has-world .rail {
+  background: #0b0e18;
+  border-bottom: 1px solid #262d3f;
+  color: #cbd2e2;
+}
+.cid-has-world .rail nav {
+  padding-block: 4px;
+  gap: 2px clamp(10px, 1.8vw, 20px);
+  align-items: center;
+}
+.cid-has-world .rail a {
+  min-height: 44px;
+  color: #c7cfe0;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.cid-has-world .rail a:hover {
+  color: #ffffff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cid-has-world .rail a:first-child {
+  color: #ffffff;
+  font-weight: 700;
+}
+.cid-has-world .rail .engineering {
+  color: #8fe0ea;
+  font-weight: 650;
+}
+.cid-has-world .rail .cid-eco-toggle {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid #353f59;
+  background: #14192a;
+  color: #e9edf7;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cid-has-world .rail .cid-eco-toggle:hover {
+  border-color: #8fe0ea;
+  background: #1c233a;
+  color: #ffffff;
+}
+.cid-has-world .rail .cid-eco-toggle:focus-visible,
+.cid-has-world .rail a:focus-visible {
+  outline: 2px solid #8fe0ea;
+  outline-offset: 2px;
+}
+
+.cid-world[data-world="speculum"] {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  color-scheme: light;
+  --raised: #f5f8fa;
+  --layer: #d8e2e9;
+  --dim: #455a70;
+  --opposite: #ffffff;
+  --mint: #0c6e5e;
+  --warm: #99500a;
+  --cid-grid-line: rgba(18, 31, 48, 0.045);
+  background-image:
+    repeating-linear-gradient(90deg, var(--cid-grid-line) 0 1px, transparent 1px 40px);
+}
+.cid-world[data-world="speculum"][data-theme="dark"]:not([data-world-mode="native"]),
+:where(:root[data-theme="dark"][data-cid-user-theme="true"]) .cid-world[data-world="speculum"]:not([data-world-mode="native"]),
+.cid-world[data-world="speculum"][data-world-mode="alt"] {
+  color-scheme: dark;
+  --raised: #122134;
+  --layer: #192d46;
+  --dim: #9cb3c9;
+  --opposite: #0b1522;
+  --mint: #6ce2bf;
+  --warm: #f7be72;
+  --cid-grid-line: rgba(156, 179, 201, 0.06);
+}
+.cid-world[data-world="speculum"][data-world-mode="native"] {
+  color-scheme: light;
+  --raised: #f5f8fa;
+  --layer: #d8e2e9;
+  --dim: #455a70;
+  --opposite: #ffffff;
+  --mint: #0c6e5e;
+  --warm: #99500a;
+  --cid-grid-line: rgba(18, 31, 48, 0.045);
+}
+
+[data-world="speculum"] header {
+  background: var(--cid-surface);
+  border-bottom: 1.5px solid var(--cid-border-strong);
+}
+[data-world="speculum"] .brand {
+  font-family: var(--cid-font-display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cid-ink);
+}
+[data-world="speculum"] .cid-brand-tag {
+  font-family: var(--cid-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--cid-border);
+  background: var(--cid-surface-alt);
+  color: var(--cid-ink-muted);
+}
+[data-world="speculum"] .primary a {
+  color: var(--cid-ink-muted);
+}
+[data-world="speculum"] .primary a:is([aria-current], :hover) {
+  color: var(--cid-link);
+}
+[data-world="speculum"] .action,
+[data-world="speculum"] .small {
+  min-height: 44px;
+  border-radius: 4px;
+  background: var(--cid-accent);
+  color: var(--cid-accent-ink);
+}
+[data-world="speculum"] .action:hover,
+[data-world="speculum"] .small:hover {
+  color: var(--cid-accent-ink);
+}
+[data-world="speculum"] .cid-hero-in {
+  max-width: 1160px;
+}
+[data-world="speculum"] .cid-hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+[data-world="speculum"] .cid-bench-wrap {
+  padding-top: clamp(28px, 4vw, 48px);
+}
+[data-world="speculum"] .view {
+  padding-top: 0;
+}
+[data-world="speculum"] #inspector,
+[data-world="speculum"] #guide {
+  padding-top: clamp(26px, 4vw, 48px);
+}
+[data-world="speculum"] .cid-section-title {
+  font-family: var(--cid-font-display);
+  font-size: clamp(26px, 3.6vw, 42px);
+  line-height: 1.08;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cid-ink);
+}
+[data-world="speculum"] .panel,
+[data-world="speculum"] .checks a,
+[data-world="speculum"] .artifact,
+[data-world="speculum"] .commands,
+[data-world="speculum"] .chapters-body article {
+  border-radius: 4px;
+  border-color: var(--cid-border);
+}
+[data-world="speculum"] .panel {
+  border-color: var(--cid-border-strong);
+}
+[data-world="speculum"] .bar {
+  background: var(--cid-surface-alt);
+  border-bottom-color: var(--cid-border);
+}
+[data-world="speculum"] .map {
+  background-color: var(--cid-bg);
+}
+[data-world="speculum"] .emblem,
+[data-world="speculum"] .checks a {
+  background: var(--cid-surface);
+}
+[data-world="speculum"] .eyebrow {
+  color: var(--cid-link);
+}
+[data-world="speculum"] .deck,
+[data-world="speculum"] .reading p,
+[data-world="speculum"] .notes p,
+[data-world="speculum"] .features p,
+[data-world="speculum"] .outcome,
+[data-world="speculum"] .foot,
+[data-world="speculum"] dt,
+[data-world="speculum"] .hint {
+  color: var(--cid-ink-muted);
+}
+[data-world="speculum"] .more,
+[data-world="speculum"] .notes a,
+[data-world="speculum"] .chapters-body a {
+  color: var(--cid-link);
+}
+.site[data-page="guide"] [data-world="speculum"] .brand,
+[data-world="speculum"] #guide h1,
+[data-world="speculum"] #guide h2,
+[data-world="speculum"] .chapters i {
+  font-family: var(--cid-font-display);
+}
+.site[data-page="guide"] [data-world="speculum"] .brand {
+  font-size: 19px;
+}
+.site[data-page="guide"] [data-world="speculum"] .action {
+  border-radius: 4px;
+}
+[data-world="speculum"] #guide h1 {
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: clamp(36px, 4.8vw, 62px);
+  line-height: 1.02;
+}
+[data-world="speculum"] #guide h2 {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+[data-world="speculum"] #guide em {
+  font-style: normal;
+  color: var(--cid-link);
+}
+[data-world="speculum"] .chapters-body article {
+  background: var(--cid-surface);
+  border: 1px solid var(--cid-border);
+}
+[data-world="speculum"] footer {
+  border-top-color: var(--cid-border);
+  color: var(--cid-ink-muted);
+}
+[data-world="speculum"] .cid-footer-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+[data-world="speculum"] .cid-footer-device svg {
+  width: 44px;
+  height: auto;
+  display: block;
+}
+@media (max-width: 740px) {
+  .cid-has-world .rail nav {
+    justify-content: flex-start;
+  }
+  [data-world="speculum"] .cid-brand-tag {
+    display: none;
+  }
+}

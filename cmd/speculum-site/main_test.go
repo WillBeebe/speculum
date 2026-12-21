@@ -14,7 +14,7 @@ func TestSpeculumSiteCheckAndBuild(t *testing.T) {
 	if code := run([]string{"--dir", srcSite, "--check"}, &out, &errBuf); code != 0 {
 		t.Fatalf("site --check failed (code=%d): stdout=%q stderr=%q", code, out.String(), errBuf.String())
 	}
-	if !strings.Contains(out.String(), "OK (10 files verified)") {
+	if !strings.Contains(out.String(), "OK (14 files verified)") {
 		t.Fatalf("unexpected stdout: %q", out.String())
 	}
 
@@ -29,7 +29,7 @@ func TestSpeculumSiteCheckAndBuild(t *testing.T) {
 		}
 	}
 
-	// Build writes dist/ with all 10 files.
+	// Build writes dist/ with all 14 files.
 	out.Reset()
 	errBuf.Reset()
 	if code := run([]string{"--dir", tmp}, &out, &errBuf); code != 0 {

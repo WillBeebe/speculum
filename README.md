@@ -1,13 +1,25 @@
 <p align="center">
-  <img src="site/logo.svg" width="72" height="72" alt="Speculum" />
+  <img src="assets/logo.svg" width="72" height="72" alt="Speculum" />
 </p>
 
 <h1 align="center">Speculum</h1>
 
 <p align="center">
-  <strong>Independent reproduction, verifiable capsules, and honest verdicts.</strong><br />
-  Verify k-of-n multi-builder reproductions across pre-agreed methods, seal portable selective-disclosure <code>.speculum</code> capsules, and separate real mismatches from unverifiable, stale, expired, or revoked evidence.
+  <em>spe·cu·lum</em> (Lat. “mirror”) — <strong>I built it here. You built it there. Byte for byte.</strong><br />
+  Independent build reproduction, verifiable <code>.speculum</code> capsules, and honest verdicts that keep real mismatches distinct from missing, stale, expired, or revoked evidence.
 </p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/stack-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/stack-light.svg" />
+    <img src="assets/stack-light.svg" width="840" height="176" alt="Speculum light header plate: The optical bench — silver drafting surface with ruled twin prisms and cobalt scan line" />
+  </picture>
+</p>
+
+> Same source. Same recipe. Independent machines. We each sign our own result. The two builds match, byte for byte. *“So the program works?” — That’s a different test.*
+>
+> Speculum tells a real mismatch (*These differ*) apart from missing evidence (*I can’t verify this pair*), seals selective-disclosure `.speculum` capsules, and hands behavioral counterexample testing to [Instantia](https://catena.fyi/instantia/) while feeding dependency rechecks into [Vestigium](https://vestigium.fyi/).
 
 <p align="center">
   <a href="https://speculum.fyi">Website</a> ·
@@ -20,11 +32,13 @@
 </p>
 
 <p align="center">
-  <a href="https://catena.fyi/">Catena</a> ·
+  <a href="https://catena.fyi/">Catena 1.0</a> ·
   <a href="https://comlink.fyi/">Comlink</a> ·
   <a href="https://nexum.fyi/">Nexum</a> ·
   <a href="https://fari.fyi/">Fari</a> ·
   <a href="https://nectere.fyi/">Nectere</a> ·
+  <a href="https://vestigium.fyi/">Vestigium</a> ·
+  <a href="https://catena.fyi/atlas.html">Atlas</a> ·
   <a href="https://catena.fyi/engineering.html">Engineering</a>
 </p>
 
@@ -127,7 +141,7 @@ Every non-`help` subcommand emits a single `agent-report/v1` JSON object on stdo
 This walkthrough builds the real `cmd/speculum` Go binary twice with deterministic Go flags, attests each build with independent Ed25519 identities and explicit operator/host metadata, verifies 2-of-2 quorum reproduction, packs and seals a `.speculum` capsule, and derives a redacted `public_metadata` audit capsule.
 
 ```sh
-WORK="$(mktemp -d /tmp/speculum-walkthrough.XXXXXX)"
+WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 # 1. Generate independent builder and sealer identities (keys pinned out-of-band)
