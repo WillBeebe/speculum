@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 	"github.com/WillBeebe/speculum/method"
 )
 
@@ -212,7 +214,7 @@ func AttestExtended(opts ExtendedAttestOptions) (ExtendedAttestationEnvelope, er
 	if err != nil {
 		return ExtendedAttestationEnvelope{}, err
 	}
-	if err := validateTextField("source_revision", opts.SourceRevision, MaxSourceRevisionBytes); err != nil {
+	if err := validateSourceRevisionField(opts.SourceRevision); err != nil {
 		return ExtendedAttestationEnvelope{}, err
 	}
 	recipeDigest, err := resolveRecipeDigest(opts.RecipeDigest, opts.RecipeFile)
@@ -241,33 +243,8 @@ func AttestExtended(opts ExtendedAttestOptions) (ExtendedAttestationEnvelope, er
 	default:
 		return ExtendedAttestationEnvelope{}, fmt.Errorf("%w: artifact path or bytes required", ErrMissingData)
 	}
-	if err := validateArtifactName(artifactName); err != nil {
+	if err := validateAttestLabels(artifactName, opts.RecipeNote, opts.BuilderLabel, opts.OperatorID, opts.HostID, opts.IsolationDomain); err != nil {
 		return ExtendedAttestationEnvelope{}, err
-	}
-	if opts.RecipeNote != "" {
-		if err := validateTextField("recipe_note", opts.RecipeNote, MaxRecipeNoteBytes); err != nil {
-			return ExtendedAttestationEnvelope{}, err
-		}
-	}
-	if opts.BuilderLabel != "" {
-		if err := validateTextField("builder_label", opts.BuilderLabel, MaxLabelBytes); err != nil {
-			return ExtendedAttestationEnvelope{}, err
-		}
-	}
-	if opts.OperatorID != "" {
-		if err := validateTextField("operator_id", opts.OperatorID, MaxLabelBytes); err != nil {
-			return ExtendedAttestationEnvelope{}, err
-		}
-	}
-	if opts.HostID != "" {
-		if err := validateTextField("host_id", opts.HostID, MaxLabelBytes); err != nil {
-			return ExtendedAttestationEnvelope{}, err
-		}
-	}
-	if opts.IsolationDomain != "" {
-		if err := validateTextField("isolation_domain", opts.IsolationDomain, MaxLabelBytes); err != nil {
-			return ExtendedAttestationEnvelope{}, err
-		}
 	}
 
 	mp := method.DefaultBytePolicy()
@@ -845,193 +822,83 @@ func EvaluateQuorum(opts QuorumOptions) QuorumReport {
 		return finalizeUnverifiableQuorum(rep, fatalIssues)
 	}
 
-	// 6. Precedence: Verified Active Revocations.
-	var revIssues []Issue
+	// 6-8. Revocation, expiry, and staleness precedence via Fari 5.
 	targetRecipe := commonRecipe
 	if targetRecipe == "" {
 		targetRecipe = opts.ExpectedRecipeDigest
 	}
-	for _, rev := range activeRevocations {
-		if rev.TargetKind == RevocationTargetRecipeDigest && targetRecipe != "" && rev.TargetValue == targetRecipe {
-			revIssues = append(revIssues, Issue{
-				Code:   ReasonRevoked,
-				Detail: fmt.Sprintf("recipe_digest %s revoked effective %s: %s", targetRecipe, rev.EffectiveAtUTC, rev.Reason),
-			})
-		}
-		if rev.TargetKind == RevocationTargetArtifactSHA256 {
-			for _, vb := range verifiedList {
-				if vb.artifactSHA256 == rev.TargetValue {
-					revIssues = append(revIssues, Issue{
-						Side:   vb.pin.BuilderID,
-						Code:   ReasonRevoked,
-						Detail: fmt.Sprintf("artifact_sha256 %s revoked effective %s: %s", rev.TargetValue, rev.EffectiveAtUTC, rev.Reason),
-					})
-				}
-			}
-		}
+	verifiedByID := make(map[string]*quorumVerifiedBuilder, len(verifiedList))
+	for _, vb := range verifiedList {
+		verifiedByID[vb.pin.BuilderID] = vb
 	}
-
-	revokedPolicyIDs := make(map[string]bool)
-	ownerRevoked := false
-	unrevokedOps := make(map[string]struct{})
-	unrevokedHosts := make(map[string]struct{})
+	pinEvals := make([]corequorumfari.QuorumPinEvalIn, len(pinOrder))
 	for i, pin := range pinOrder {
-		pinID := pin.Key.ID()
-		pinEd := Ed25519Fingerprint(pin.Key.Signing)
-		for _, rev := range activeRevocations {
-			if (rev.TargetKind == RevocationTargetSignerID && rev.TargetValue == pinID) ||
-				(rev.TargetKind == RevocationTargetEd25519SHA256 && rev.TargetValue == pinEd) {
-				revokedPolicyIDs[pin.BuilderID] = true
-				results[i].Revoked = true
-				iss := Issue{
-					Side:   pin.BuilderID,
-					Code:   ReasonRevoked,
-					Detail: fmt.Sprintf("builder %s revoked (%s=%s) effective %s: %s", pin.BuilderID, rev.TargetKind, rev.TargetValue, rev.EffectiveAtUTC, rev.Reason),
+		_, submitted := subByID[pin.BuilderID]
+		pe := corequorumfari.QuorumPinEvalIn{
+			BuilderId: pin.BuilderID, Role: pin.Role, OperatorId: pin.OperatorID, HostId: pin.HostID,
+			KeyId: pin.Key.ID(), Ed25519Hex: Ed25519Fingerprint(pin.Key.Signing), Submitted: submitted,
+		}
+		if vb, ok := verifiedByID[pin.BuilderID]; ok {
+			pe.Verified, pe.ArtifactSha256 = true, vb.artifactSHA256
+			pe.CreatedSec, pe.CreatedNsec = vb.createdAt.Unix(), int64(vb.createdAt.Nanosecond())
+			if vb.expiresAt != nil {
+				pe.HasExpires, pe.ExpiresSec, pe.ExpiresNsec = true, vb.expiresAt.Unix(), int64(vb.expiresAt.Nanosecond())
+			}
+		}
+		pinEvals[i] = pe
+	}
+	polExpired := policyExpiresAt != nil && !evalNow.Before(*policyExpiresAt)
+	p1, ferr := corequorumfari.TryEvaluateQuorumPhase1(
+		int64(opts.Policy.K), int64(opts.Policy.N), int64(opts.Policy.MinDistinctOperators), int64(opts.Policy.MinDistinctHosts),
+		opts.MaxAgeSeconds, evalNow.Unix(), int64(evalNow.Nanosecond()), polExpired, opts.PolicyExpiresAtUTC,
+		opts.StaleReason, targetRecipe, toFariActiveRevs(activeRevocations), pinEvals,
+	)
+	if ferr != nil {
+		return finalizeUnverifiableQuorum(rep, []Issue{{Code: ReasonInvalidInput, Detail: ferr.Error()}})
+	}
+	for i := range results {
+		if i < len(p1.RevokedFlags) && p1.RevokedFlags[i] {
+			results[i].Revoked = true
+		}
+		if i < len(p1.ExpiredFlags) && p1.ExpiredFlags[i] {
+			results[i].Expired = true
+		}
+	}
+	p1Issues := fromFariIssues(p1.Issues)
+	for _, iss := range p1Issues {
+		if iss.Side != "" {
+			for i := range results {
+				if results[i].BuilderID == iss.Side {
+					results[i].Issues = append(results[i].Issues, iss)
 				}
-				results[i].Issues = append(results[i].Issues, iss)
-				revIssues = append(revIssues, iss)
-				if pin.Role == "owner" {
-					ownerRevoked = true
-				}
-				break
-			}
-		}
-		if !revokedPolicyIDs[pin.BuilderID] {
-			if pin.OperatorID != "" {
-				unrevokedOps[pin.OperatorID] = struct{}{}
-			}
-			if pin.HostID != "" {
-				unrevokedHosts[pin.HostID] = struct{}{}
 			}
 		}
 	}
-	unrevokedPolicyCount := len(pinOrder) - len(revokedPolicyIDs)
-	revokedSubmittedCount := 0
-	for _, vb := range verifiedList {
-		if revokedPolicyIDs[vb.pin.BuilderID] {
-			vb.revoked = true
-			revokedSubmittedCount++
-		}
-	}
-
-	targetOrOwnerRevoked := ownerRevoked
-	for _, iss := range revIssues {
-		if strings.Contains(iss.Detail, "recipe_digest") || strings.Contains(iss.Detail, "artifact_sha256") {
-			targetOrOwnerRevoked = true
-			break
-		}
-	}
-	if targetOrOwnerRevoked ||
-		unrevokedPolicyCount < opts.Policy.K ||
-		len(unrevokedOps) < opts.Policy.MinDistinctOperators ||
-		len(unrevokedHosts) < opts.Policy.MinDistinctHosts ||
-		(revokedSubmittedCount > 0 && (len(verifiedList)-revokedSubmittedCount) < opts.Policy.K && len(subByID) == len(pinOrder)) {
-		rep.Verdict = VerdictRevoked
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = revIssues
-		rep.ValidCount = len(verifiedList) - revokedSubmittedCount
-		rep.Summary = fmt.Sprintf("Revoked: active revocation invalidated target, owner, or quorum capacity (%d/%d unrevoked).", unrevokedPolicyCount, opts.Policy.N)
-		return rep
-	}
-
-	// 7. Precedence: Expiry (policy expiry, per-builder expiry, or max_age_seconds).
-	var expIssues []Issue
-	if policyExpiresAt != nil && !evalNow.Before(*policyExpiresAt) {
-		expIssues = append(expIssues, Issue{
-			Code:   ReasonExpired,
-			Detail: fmt.Sprintf("policy expired at %s (evaluated at %s)", opts.PolicyExpiresAtUTC, nowUTC),
-		})
-		rep.Verdict = VerdictExpired
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = expIssues
-		rep.Summary = fmt.Sprintf("Expired: quorum policy expired at %s.", opts.PolicyExpiresAtUTC)
-		return rep
-	}
-
-	ownerExpired := false
-	expiredCount := 0
-	for _, vb := range verifiedList {
-		if vb.revoked {
-			continue
-		}
-		isExp := false
-		var expDetail string
-		if vb.expiresAt != nil && !evalNow.Before(*vb.expiresAt) {
-			isExp = true
-			expDetail = fmt.Sprintf("builder %s attestation expired at %s", vb.pin.BuilderID, vb.expiresAt.Format(time.RFC3339Nano))
-		} else if opts.MaxAgeSeconds > 0 {
-			deadline := vb.createdAt.Add(time.Duration(opts.MaxAgeSeconds) * time.Second)
-			if !evalNow.Before(deadline) {
-				isExp = true
-				expDetail = fmt.Sprintf("builder %s attestation exceeded max_age_seconds=%d (deadline %s)", vb.pin.BuilderID, opts.MaxAgeSeconds, deadline.Format(time.RFC3339Nano))
-			}
-		}
-		if isExp {
-			vb.expired = true
-			expiredCount++
-			results[vb.resultIdx].Expired = true
-			iss := Issue{Side: vb.pin.BuilderID, Code: ReasonExpired, Detail: expDetail}
-			results[vb.resultIdx].Issues = append(results[vb.resultIdx].Issues, iss)
-			expIssues = append(expIssues, iss)
-			if vb.pin.Role == "owner" {
-				ownerExpired = true
-			}
-		}
-	}
-
-	var activeBuilders []*quorumVerifiedBuilder
-	for _, vb := range verifiedList {
-		if !vb.revoked && !vb.expired {
-			activeBuilders = append(activeBuilders, vb)
-		}
-	}
-	absentUnrevoked := 0
-	for _, pin := range pinOrder {
-		if _, submitted := subByID[pin.BuilderID]; !submitted && !revokedPolicyIDs[pin.BuilderID] {
-			absentUnrevoked++
-		}
-	}
-	rep.ValidCount = len(activeBuilders)
-
-	if ownerExpired || (expiredCount > 0 && len(activeBuilders)+absentUnrevoked < opts.Policy.K) {
-		rep.Verdict = VerdictExpired
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = expIssues
-		rep.Summary = fmt.Sprintf("Expired: %d builder attestation(s) expired, preventing %d-of-%d quorum.", expiredCount, opts.Policy.K, opts.Policy.N)
-		return rep
-	}
-
-	// 8. Precedence: Explicit upstream staleness marker.
-	if strings.TrimSpace(opts.StaleReason) != "" {
-		reason := strings.TrimSpace(opts.StaleReason)
-		rep.Verdict = VerdictStale
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = append(rep.Issues, Issue{Code: ReasonStale, Detail: reason})
-		rep.Summary = fmt.Sprintf("Stale: %s", reason)
+	rep.ValidCount = int(p1.ValidCount)
+	if p1.Decided {
+		rep.Verdict, rep.Status, rep.Summary, rep.Issues = Verdict(p1.Verdict), ReportStatus(p1.Status), p1.Summary, p1Issues
 		return rep
 	}
 
 	// 9. Method-specific validation & equivalence clustering.
-	activeByID := make(map[string]*quorumVerifiedBuilder, len(activeBuilders))
-	methodInputs := make([]method.Input, 0, len(activeBuilders))
-	for _, vb := range activeBuilders {
-		activeByID[vb.pin.BuilderID] = vb
+	activeByID := make(map[string]*quorumVerifiedBuilder, len(p1.ActiveBuilderIds))
+	methodInputs := make([]method.Input, 0, len(p1.ActiveBuilderIds))
+	activeInfos := make([]corequorumfari.QuorumActiveInfo, 0, len(p1.ActiveBuilderIds))
+	for _, bid := range p1.ActiveBuilderIds {
+		vb := verifiedByID[bid]
+		activeByID[bid] = vb
 		methodInputs = append(methodInputs, method.Input{
-			BuilderID:      vb.pin.BuilderID,
-			ArtifactSHA256: vb.artifactSHA256,
-			ArtifactSize:   vb.artifactSize,
-			ArtifactBytes:  vb.artifactBytes,
-			Evidence:       vb.evidence,
+			BuilderID: bid, ArtifactSHA256: vb.artifactSHA256, ArtifactSize: vb.artifactSize,
+			ArtifactBytes: vb.artifactBytes, Evidence: vb.evidence,
+		})
+		activeInfos = append(activeInfos, corequorumfari.QuorumActiveInfo{
+			BuilderId: bid, Role: vb.pin.Role, OperatorId: vb.pin.OperatorID,
+			HostId: vb.pin.HostID, ArtifactSha256: vb.artifactSHA256,
 		})
 	}
-
 	clusterRes, err := method.Cluster(mp, methodInputs)
 	if err != nil {
-		fatalIssues = append(fatalIssues, Issue{
-			Code:   ReasonMethodFailed,
-			Detail: fmt.Sprintf("method %s verification failed: %v", mp.Method, err),
-		})
-		return finalizeUnverifiableQuorum(rep, fatalIssues)
+		return finalizeUnverifiableQuorum(rep, []Issue{{Code: ReasonMethodFailed, Detail: fmt.Sprintf("method %s verification failed: %v", mp.Method, err)}})
 	}
 	for id, eqKey := range clusterRes.EquivalenceKeys {
 		if vb, ok := activeByID[id]; ok {
@@ -1039,347 +906,67 @@ func EvaluateQuorum(opts QuorumOptions) QuorumReport {
 		}
 	}
 
-	// 10. Check agreeing clusters >= K and enforce operator & host independence.
-	type scoredCluster struct {
-		group     method.ClusterGroup
-		ops       int
-		hosts     int
-		indepPass bool
+	// 10-11. Quorum threshold, independence & conflict/unavailable decision via Fari 5.
+	fClusters := make([]corequorumfari.QuorumClusterIn, len(clusterRes.Clusters))
+	for i, c := range clusterRes.Clusters {
+		fClusters[i] = corequorumfari.QuorumClusterIn{Key: c.Key, Builders: c.BuilderIDs}
 	}
-	var bestPass *scoredCluster
-	var bestQualifyingCount *scoredCluster
-	var largestAny *scoredCluster
-
-	for _, c := range clusterRes.Clusters {
-		ops, hosts := countDistinctIndependence(c.BuilderIDs, activeByID)
-		sc := scoredCluster{
-			group:     c,
-			ops:       ops,
-			hosts:     hosts,
-			indepPass: ops >= opts.Policy.MinDistinctOperators && hosts >= opts.Policy.MinDistinctHosts,
-		}
-		if largestAny == nil || len(sc.group.BuilderIDs) > len(largestAny.group.BuilderIDs) {
-			cp := sc
-			largestAny = &cp
-		}
-		if len(sc.group.BuilderIDs) >= opts.Policy.K {
-			if bestQualifyingCount == nil || len(sc.group.BuilderIDs) > len(bestQualifyingCount.group.BuilderIDs) ||
-				(len(sc.group.BuilderIDs) == len(bestQualifyingCount.group.BuilderIDs) && sc.ops+sc.hosts > bestQualifyingCount.ops+bestQualifyingCount.hosts) {
-				cp := sc
-				bestQualifyingCount = &cp
-			}
-			if sc.indepPass {
-				if bestPass == nil || len(sc.group.BuilderIDs) > len(bestPass.group.BuilderIDs) {
-					cp := sc
-					bestPass = &cp
-				}
-			}
-		}
-	}
-
-	if bestPass != nil {
-		rep.Verdict = VerdictReproduced
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.AgreeingCount = len(bestPass.group.BuilderIDs)
-		rep.DistinctOperators = bestPass.ops
-		rep.DistinctHosts = bestPass.hosts
-		rep.AgreedArtifactSHA256 = pickAgreedArtifactSHA256(bestPass.group.BuilderIDs, activeByID)
-		rep.Summary = fmt.Sprintf("Reproduced (%s): %d/%d builders (K=%d) agreed across %d distinct operators and %d distinct hosts.",
-			mp.Method, rep.AgreeingCount, opts.Policy.N, opts.Policy.K, rep.DistinctOperators, rep.DistinctHosts)
-		return rep
-	}
-
-	// Quorum count K was met, but operator or host independence FAILED -> fail closed as unverifiable!
-	if bestQualifyingCount != nil {
-		rep.AgreeingCount = len(bestQualifyingCount.group.BuilderIDs)
-		rep.DistinctOperators = bestQualifyingCount.ops
-		rep.DistinctHosts = bestQualifyingCount.hosts
-		var indepIssues []Issue
-		if bestQualifyingCount.ops < opts.Policy.MinDistinctOperators {
-			indepIssues = append(indepIssues, Issue{
-				Code:   ReasonSameOperator,
-				Detail: fmt.Sprintf("agreeing cluster has %d distinct operator(s), requires >= %d (distinct cryptographic keys do not satisfy operator independence)", bestQualifyingCount.ops, opts.Policy.MinDistinctOperators),
-			})
-		}
-		if bestQualifyingCount.hosts < opts.Policy.MinDistinctHosts {
-			indepIssues = append(indepIssues, Issue{
-				Code:   ReasonSameHost,
-				Detail: fmt.Sprintf("agreeing cluster has %d distinct host(s), requires >= %d (distinct cryptographic keys do not satisfy host independence)", bestQualifyingCount.hosts, opts.Policy.MinDistinctHosts),
-			})
-		}
-		indepIssues = append(indepIssues, Issue{
-			Code:   ReasonInsufficientIndependence,
-			Detail: fmt.Sprintf("quorum K=%d reached by %d builders, but failed independence thresholds (operators=%d/%d, hosts=%d/%d)", opts.Policy.K, rep.AgreeingCount, bestQualifyingCount.ops, opts.Policy.MinDistinctOperators, bestQualifyingCount.hosts, opts.Policy.MinDistinctHosts),
-		})
-		return finalizeUnverifiableQuorum(rep, indepIssues)
-	}
-
-	// 11. No agreeing cluster reached K: classify signed_mismatch vs inconclusive vs unavailable.
-	maxClusterSize := 0
-	if largestAny != nil {
-		maxClusterSize = len(largestAny.group.BuilderIDs)
-		rep.AgreeingCount = maxClusterSize
-		rep.DistinctOperators = largestAny.ops
-		rep.DistinctHosts = largestAny.hosts
-	}
-
-	// Indeterminate statistical/numerical band or insufficient sample count.
-	if clusterRes.HasIndeterminate {
-		if len(activeBuilders) >= opts.Policy.K || maxClusterSize+absentUnrevoked < opts.Policy.K {
-			rep.Verdict = VerdictInconclusive
-			rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-			detail := clusterRes.IndeterminateNote
-			if detail == "" {
-				detail = "verification metrics fell inside indeterminate zone"
-			}
-			rep.Issues = append(rep.Issues,
-				Issue{Code: ReasonInconclusive, Detail: detail},
-				Issue{Code: ReasonQuorumNotMet, Detail: fmt.Sprintf("largest agreeing cluster has %d builder(s), need K=%d", maxClusterSize, opts.Policy.K)},
-			)
-			rep.Summary = fmt.Sprintf("Inconclusive (%s): %s.", mp.Method, detail)
-			return rep
-		}
-	}
-
-	// Conflicting non-equivalent outputs where remaining absent builders cannot push any cluster to K.
-	if clusterRes.HasConflict && len(activeBuilders) >= 2 && maxClusterSize+absentUnrevoked < opts.Policy.K {
-		rep.Verdict = VerdictSignedMismatch
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Summary = fmt.Sprintf("Signed mismatch (%s): %d valid independent builders produced conflicting non-equivalent outputs (max cluster %d, absent %d, cannot reach K=%d).",
-			mp.Method, len(activeBuilders), maxClusterSize, absentUnrevoked, opts.Policy.K)
-		return rep
-	}
-
-	// Enough valid replies received (>= K) without reaching K-consensus (e.g. split vote with undecided tie-breaker).
-	if len(activeBuilders) >= opts.Policy.K {
-		rep.Verdict = VerdictInconclusive
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = append(rep.Issues,
-			Issue{Code: ReasonInconclusive, Detail: fmt.Sprintf("%d valid builders responded without reaching K=%d consensus (max cluster=%d, absent=%d)", len(activeBuilders), opts.Policy.K, maxClusterSize, absentUnrevoked)},
-			Issue{Code: ReasonQuorumNotMet, Detail: fmt.Sprintf("quorum K=%d not yet reached", opts.Policy.K)},
-		)
-		rep.Summary = fmt.Sprintf("Inconclusive (%s): %d/%d valid replies split without K=%d consensus (%d absent).",
-			mp.Method, len(activeBuilders), opts.Policy.N, opts.Policy.K, absentUnrevoked)
-		return rep
-	}
-
-	// Fewer than K valid replies and remaining unsubmitted builders could still satisfy K.
-	rep.Verdict = VerdictUnavailable
-	rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-	rep.Issues = append(rep.Issues,
-		Issue{Code: ReasonUnavailable, Detail: fmt.Sprintf("only %d of %d builders submitted valid replies; need K=%d (%d absent)", len(activeBuilders), opts.Policy.N, opts.Policy.K, absentUnrevoked)},
-		Issue{Code: ReasonQuorumNotMet, Detail: fmt.Sprintf("quorum K=%d not yet reached", opts.Policy.K)},
+	p2, ferr := corequorumfari.TryDecideQuorumFromClusters(
+		int64(opts.Policy.K), int64(opts.Policy.N), int64(opts.Policy.MinDistinctOperators), int64(opts.Policy.MinDistinctHosts),
+		string(mp.Method), int64(len(activeInfos)), p1.AbsentUnrevoked, clusterRes.HasIndeterminate,
+		clusterRes.IndeterminateNote, clusterRes.HasConflict, activeInfos, fClusters,
 	)
-	rep.Summary = fmt.Sprintf("Unavailable (%s): %d/%d valid replies received (need K=%d, %d builder(s) absent).",
-		mp.Method, len(activeBuilders), opts.Policy.N, opts.Policy.K, absentUnrevoked)
+	if ferr != nil {
+		return finalizeUnverifiableQuorum(rep, []Issue{{Code: ReasonInvalidInput, Detail: ferr.Error()}})
+	}
+	rep.AgreeingCount, rep.DistinctOperators, rep.DistinctHosts = int(p2.AgreeingCount), int(p2.DistinctOps), int(p2.DistinctHosts)
+	if Verdict(p2.Verdict) == VerdictUnverifiable {
+		return finalizeUnverifiableQuorum(rep, fromFariIssues(p2.Issues))
+	}
+	rep.Verdict, rep.Status, rep.Summary, rep.AgreedArtifactSHA256 = Verdict(p2.Verdict), ReportStatus(p2.Status), p2.Summary, p2.AgreedArtifactSha256
+	rep.Issues = fromFariIssues(p2.Issues)
 	return rep
 }
 
 func validateQuorumPolicyIssues(p QuorumPolicy) []Issue {
-	var issues []Issue
-	if p.Schema != QuorumPolicySchema {
-		issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: fmt.Sprintf("unexpected quorum policy schema %q (want %q)", p.Schema, QuorumPolicySchema)})
-	}
-	if p.N < 1 || len(p.Builders) != p.N {
-		issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: fmt.Sprintf("quorum policy N=%d must be >= 1 and equal len(builders)=%d", p.N, len(p.Builders))})
-	}
-	if p.K < 1 || p.K > p.N {
-		issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: fmt.Sprintf("quorum policy K=%d must be in 1..N (%d)", p.K, p.N)})
-	}
-	if p.K >= 2 {
-		if !p.RequireDistinctKeys {
-			issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: "require_distinct_keys must be true when K >= 2"})
-		}
-		if p.MinDistinctOperators < 2 {
-			issues = append(issues, Issue{Code: ReasonInsufficientIndependence, Detail: fmt.Sprintf("min_distinct_operators=%d must be >= 2 when K=%d", p.MinDistinctOperators, p.K)})
-		}
-		if p.MinDistinctHosts < 2 {
-			issues = append(issues, Issue{Code: ReasonInsufficientIndependence, Detail: fmt.Sprintf("min_distinct_hosts=%d must be >= 2 when K=%d", p.MinDistinctHosts, p.K)})
-		}
-	}
-	if p.MinDistinctOperators < 0 || p.MinDistinctOperators > p.N {
-		issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: fmt.Sprintf("min_distinct_operators=%d out of range 0..%d", p.MinDistinctOperators, p.N)})
-	}
-	if p.MinDistinctHosts < 0 || p.MinDistinctHosts > p.N {
-		issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: fmt.Sprintf("min_distinct_hosts=%d out of range 0..%d", p.MinDistinctHosts, p.N)})
-	}
-
-	seenIDs := make(map[string]struct{}, len(p.Builders))
-	validKeys := make([]nex.Public, 0, len(p.Builders))
-	distinctOps := make(map[string]struct{})
-	distinctHosts := make(map[string]struct{})
-	requireIndepFields := p.RequireOperatorProof || p.MinDistinctOperators >= 2 || p.MinDistinctHosts >= 2
-
+	pins := make([]corequorumfari.QuorumPinIn, len(p.Builders))
 	for i, b := range p.Builders {
-		if err := validateTextField("builder_id", b.BuilderID, MaxLabelBytes); err != nil {
-			issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: fmt.Sprintf("builders[%d]: %v", i, err)})
-		} else {
-			if _, dup := seenIDs[b.BuilderID]; dup {
-				issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInvalidInput, Detail: fmt.Sprintf("duplicate builder_id %q", b.BuilderID)})
-			}
-			seenIDs[b.BuilderID] = struct{}{}
+		keyOK := ValidatePublicKey(b.Key) == nil
+		var kid, ed string
+		if keyOK {
+			kid, ed = b.Key.ID(), Ed25519Fingerprint(b.Key.Signing)
 		}
-		switch b.Role {
-		case "owner", "witness", "reproducer":
-		default:
-			issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInvalidInput, Detail: fmt.Sprintf("unsupported builder role %q", b.Role)})
-		}
-		if err := ValidatePublicKey(b.Key); err != nil {
-			issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInvalidKey, Detail: fmt.Sprintf("builders[%d] key invalid: %v", i, err)})
-		} else {
-			for _, prev := range validKeys {
-				if SameSigner(prev, b.Key) {
-					issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonSameSigner, Detail: fmt.Sprintf("builder %q shares signing key with another pinned builder", b.BuilderID)})
-					break
-				}
-			}
-			validKeys = append(validKeys, b.Key)
-		}
-		if b.OperatorID != "" {
-			if err := validateTextField("operator_id", b.OperatorID, MaxLabelBytes); err != nil {
-				issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInvalidInput, Detail: err.Error()})
-			} else {
-				distinctOps[b.OperatorID] = struct{}{}
-			}
-		} else if requireIndepFields {
-			issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInsufficientIndependence, Detail: fmt.Sprintf("builder %q missing required operator_id", b.BuilderID)})
-		}
-		if b.HostID != "" {
-			if err := validateTextField("host_id", b.HostID, MaxLabelBytes); err != nil {
-				issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInvalidInput, Detail: err.Error()})
-			} else {
-				distinctHosts[b.HostID] = struct{}{}
-			}
-		} else if requireIndepFields {
-			issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInsufficientIndependence, Detail: fmt.Sprintf("builder %q missing required host_id", b.BuilderID)})
-		}
-		if b.IsolationDomain != "" {
-			if err := validateTextField("isolation_domain", b.IsolationDomain, MaxLabelBytes); err != nil {
-				issues = append(issues, Issue{Side: b.BuilderID, Code: ReasonInvalidInput, Detail: err.Error()})
-			}
+		pins[i] = corequorumfari.QuorumPinIn{
+			BuilderId: b.BuilderID, Role: b.Role, KeyValid: keyOK, KeyId: kid, Ed25519Hex: ed,
+			OperatorId: b.OperatorID, HostId: b.HostID, IsolationDomain: b.IsolationDomain,
+			Utf8Ok: utf8.ValidString(b.BuilderID) && utf8.ValidString(b.OperatorID) && utf8.ValidString(b.HostID) && utf8.ValidString(b.IsolationDomain),
 		}
 	}
-
-	if len(p.Builders) > 0 && p.MinDistinctOperators > 0 && len(distinctOps) < p.MinDistinctOperators {
-		issues = append(issues,
-			Issue{Code: ReasonSameOperator, Detail: fmt.Sprintf("policy pool has only %d distinct operator(s), requires >= %d", len(distinctOps), p.MinDistinctOperators)},
-			Issue{Code: ReasonInsufficientIndependence, Detail: "policy cannot satisfy min_distinct_operators (distinct keys do not imply distinct operators)"},
-		)
+	out, err := corequorumfari.TryValidateQuorumPolicyIssues(p.Schema, int64(p.K), int64(p.N), int64(p.MinDistinctOperators), int64(p.MinDistinctHosts), p.RequireDistinctKeys, p.RequireOperatorProof, pins)
+	if err != nil {
+		return []Issue{{Code: ReasonInvalidInput, Detail: err.Error()}}
 	}
-	if len(p.Builders) > 0 && p.MinDistinctHosts > 0 && len(distinctHosts) < p.MinDistinctHosts {
-		issues = append(issues,
-			Issue{Code: ReasonSameHost, Detail: fmt.Sprintf("policy pool has only %d distinct host(s), requires >= %d", len(distinctHosts), p.MinDistinctHosts)},
-			Issue{Code: ReasonInsufficientIndependence, Detail: "policy cannot satisfy min_distinct_hosts (distinct keys do not imply distinct hosts)"},
-		)
-	}
-	return issues
+	return fromFariIssues(out)
 }
 
 func finalizeUnverifiableQuorum(rep QuorumReport, issues []Issue) QuorumReport {
-	codes := make([]string, 0, len(issues))
-	seen := make(map[ReasonCode]struct{}, len(issues))
-	for _, iss := range issues {
-		if _, ok := seen[iss.Code]; !ok {
-			seen[iss.Code] = struct{}{}
-			codes = append(codes, string(iss.Code))
-		}
+	items := make([]corequorumfari.IssueItem, len(issues))
+	for i, iss := range issues {
+		items[i] = corequorumfari.IssueItem{Side: iss.Side, Code: string(iss.Code)}
+	}
+	codes, err := corequorumfari.TryDedupIssueCodes(items)
+	if err != nil || codes == "" {
+		codes = string(issues[0].Code)
 	}
 	rep.Verdict = VerdictUnverifiable
 	rep.Status = LifecycleStatusForVerdict(rep.Verdict)
 	rep.Issues = issues
-	rep.Summary = fmt.Sprintf("Unverifiable quorum (%s): %s", strings.Join(codes, ", "), issues[0].Detail)
+	rep.Summary = fmt.Sprintf("Unverifiable quorum (%s): %s", codes, issues[0].Detail)
 	return rep
 }
 
-func countDistinctIndependence(ids []string, byID map[string]*quorumVerifiedBuilder) (int, int) {
-	ops := make(map[string]struct{}, len(ids))
-	hosts := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		if item, ok := byID[id]; ok {
-			if item.pin.OperatorID != "" {
-				ops[item.pin.OperatorID] = struct{}{}
-			}
-			if item.pin.HostID != "" {
-				hosts[item.pin.HostID] = struct{}{}
-			}
-		}
-	}
-	return len(ops), len(hosts)
-}
-
-func pickAgreedArtifactSHA256(ids []string, byID map[string]*quorumVerifiedBuilder) string {
-	if len(ids) == 0 {
-		return ""
-	}
-	first := ""
-	for _, id := range ids {
-		item, ok := byID[id]
-		if !ok {
-			continue
-		}
-		if item.pin.Role == "owner" {
-			return item.artifactSHA256
-		}
-		if first == "" {
-			first = item.artifactSHA256
-		}
-	}
-	return first
-}
-
 func validateExtendedAttestationPayload(a ExtendedAttestation, pinnedKey nex.Public, streamID, proofCreatedAt string) error {
-	if a.Schema != ExtendedAttestationSchema {
-		return fmt.Errorf("%w: unexpected extended payload schema %q", ErrTamperedAttestation, a.Schema)
-	}
-	if err := validateArtifactName(a.ArtifactName); err != nil {
-		return err
-	}
-	if err := ValidateSHA256(a.ArtifactSHA256); err != nil {
-		return fmt.Errorf("artifact_sha256: %w", err)
-	}
-	if a.ArtifactSize < 0 {
-		return fmt.Errorf("%w: artifact_size must be >= 0", ErrInvalidInput)
-	}
-	if (a.ArtifactSize == 0) != (a.ArtifactSHA256 == emptyFileSHA256) {
-		return fmt.Errorf("%w: artifact_size %d is inconsistent with artifact_sha256", ErrTamperedAttestation, a.ArtifactSize)
-	}
-	if err := validateTextField("source_revision", a.SourceRevision, MaxSourceRevisionBytes); err != nil {
-		return err
-	}
-	if err := ValidateSHA256(a.RecipeDigest); err != nil {
-		return fmt.Errorf("recipe_digest: %w", err)
-	}
-	if a.RecipeNote != "" {
-		if err := validateTextField("recipe_note", a.RecipeNote, MaxRecipeNoteBytes); err != nil {
-			return err
-		}
-	}
-	if a.BuilderLabel != "" {
-		if err := validateTextField("builder_label", a.BuilderLabel, MaxLabelBytes); err != nil {
-			return err
-		}
-	}
-	if a.SignerID != pinnedKey.ID() {
-		return fmt.Errorf("%w: payload signer_id does not match pinned key ID", ErrSignatureInvalid)
-	}
-	if a.SignerEd25519Hash != Ed25519Fingerprint(pinnedKey.Signing) {
-		return fmt.Errorf("%w: payload signer_ed25519_sha256 does not match pinned Ed25519 key", ErrSignatureInvalid)
-	}
-	if a.CreatedAtUTC != proofCreatedAt {
-		return fmt.Errorf("%w: payload created_at_utc does not match signed packet timestamp", ErrTamperedAttestation)
-	}
-	wantStreamID := ExtendedStreamIDPrefix + a.ArtifactSHA256[:16]
-	if streamID != wantStreamID {
-		return fmt.Errorf("%w: signed packet stream_id does not match artifact_sha256 prefix", ErrTamperedAttestation)
-	}
-	if a.Method != "" && !method.IsValidKind(a.Method) {
-		return fmt.Errorf("%w: unsupported method %q", ErrInvalidInput, a.Method)
-	}
-	if a.MethodPolicySHA256 != "" {
-		if err := ValidateSHA256(a.MethodPolicySHA256); err != nil {
-			return fmt.Errorf("method_policy_sha256: %w", err)
-		}
-	}
+	expOrderOK := true
 	if a.ExpiresAtUTC != "" {
 		exp, err := ParseTimestampUTC(a.ExpiresAtUTC)
 		if err != nil {
@@ -1389,14 +976,22 @@ func validateExtendedAttestationPayload(a ExtendedAttestation, pinnedKey nex.Pub
 		if err != nil {
 			return err
 		}
-		if !exp.After(cr) {
-			return fmt.Errorf("%w: expires_at_utc must be after created_at_utc", ErrInvalidInput)
-		}
+		expOrderOK = exp.After(cr)
+	}
+	if err := mapCorePayloadErr(corequorumfari.TryValidateAttestationPayloadCore(corequorumfari.AttestationCheckIn{
+		Schema: a.Schema, ExpectedSchema: ExtendedAttestationSchema, ArtifactName: a.ArtifactName, ArtifactNameUtf8: utf8.ValidString(a.ArtifactName),
+		ArtifactSha256: a.ArtifactSHA256, EmptyFileSha256: emptyFileSHA256, ArtifactSize: a.ArtifactSize,
+		SourceRevision: a.SourceRevision, SourceRevUtf8: utf8.ValidString(a.SourceRevision), RecipeDigest: a.RecipeDigest,
+		RecipeNote: a.RecipeNote, RecipeNoteUtf8: utf8.ValidString(a.RecipeNote), BuilderLabel: a.BuilderLabel, BuilderLabelUtf8: utf8.ValidString(a.BuilderLabel),
+		SignerId: a.SignerID, PinnedId: pinnedKey.ID(), SignerEd25519: a.SignerEd25519Hash, PinnedEd25519: Ed25519Fingerprint(pinnedKey.Signing),
+		CreatedAtUtc: a.CreatedAtUTC, ProofCreatedAt: proofCreatedAt, StreamId: streamID, StreamPrefix: ExtendedStreamIDPrefix,
+		IsExtended: true, Method: string(a.Method), MethodValid: method.IsValidKind(a.Method), MethodPolicySha256: a.MethodPolicySHA256,
+		HasExpires: a.ExpiresAtUTC != "", ExpiresValidOrder: expOrderOK,
+	})); err != nil {
+		return err
 	}
 	if a.MethodEvidence != nil {
-		if err := checkMethodEvidenceFinite(a.MethodEvidence); err != nil {
-			return err
-		}
+		return checkMethodEvidenceFinite(a.MethodEvidence)
 	}
 	return nil
 }

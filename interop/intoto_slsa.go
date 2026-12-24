@@ -10,9 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
+	interopfari "github.com/WillBeebe/speculum/internal/fari5wave4/interop"
 )
 
 const (
@@ -549,26 +551,17 @@ func ParseStatement(data []byte) (InTotoStatement, error) {
 // ValidateStatement validates structural and cryptographic-digest invariants
 // of an InTotoStatement.
 func ValidateStatement(stmt InTotoStatement) error {
-	if stmt.Type != InTotoStatementType {
-		return wrapUnsupported("in-toto _type must be %q, got %q", InTotoStatementType, stmt.Type)
-	}
-	if len(stmt.Subject) == 0 {
-		return wrapMissing("in-toto statement requires at least one subject")
-	}
-	if len(stmt.Subject) > MaxSBOMElements {
-		return wrapInvalid("in-toto statement subject count exceeds %d", MaxSBOMElements)
+	trimmed := bytes.TrimSpace(stmt.Predicate)
+	predOK := len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}'
+	uok := utf8.ValidString(stmt.Type) && utf8.ValidString(stmt.PredicateType)
+	res, ferr := interopfari.TryValidateInTotoStmtHeader(stmt.Type, InTotoStatementType, int64(len(stmt.Subject)), MaxSBOMElements, stmt.PredicateType, predOK, uok)
+	if err := checkInteropResult("in-toto statement", res, ferr); err != nil {
+		return err
 	}
 	for i, sub := range stmt.Subject {
 		if err := validateResourceDescriptor(fmt.Sprintf("subject[%d]", i), sub, true); err != nil {
 			return err
 		}
-	}
-	if err := validateCleanText("predicateType", stmt.PredicateType, MaxNameBytes, false); err != nil {
-		return err
-	}
-	trimmed := bytes.TrimSpace(stmt.Predicate)
-	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
-		return wrapInvalid("in-toto predicate must be a non-empty JSON object")
 	}
 	return nil
 }
@@ -634,8 +627,9 @@ func ImportProvenance(stmt InTotoStatement, opts ImportOptions) (ImportedProvena
 		out.HasArtifactSize = true
 	}
 	if out.HasArtifactSize {
-		if (out.Attestation.ArtifactSize == 0) != (out.Attestation.ArtifactSHA256 == emptyFileSHA256) {
-			return ImportedProvenance{}, wrapDigestMismatch("artifact_size %d inconsistent with sha256 %s", out.Attestation.ArtifactSize, out.Attestation.ArtifactSHA256)
+		res, ferr := interopfari.TryCheckArtifactSizeConsistency(out.Attestation.ArtifactSize, out.Attestation.ArtifactSHA256, emptyFileSHA256)
+		if err := checkInteropResult("artifact_size", res, ferr); err != nil {
+			return ImportedProvenance{}, err
 		}
 	} else if out.Attestation.ArtifactSHA256 == emptyFileSHA256 {
 		out.Attestation.ArtifactSize = 0
@@ -846,57 +840,25 @@ func importSpeculumPredicate(rawPredicate []byte, out *ImportedProvenance) error
 	if pred.Schema != SpeculumReproductionPredicateSchema {
 		return wrapUnsupported("unexpected reproduction predicate schema %q", pred.Schema)
 	}
-	if err := validateCleanText("source_revision", pred.SourceRevision, speculum.MaxSourceRevisionBytes, false); err != nil {
-		return err
-	}
-	if err := speculum.ValidateSHA256(pred.RecipeDigest); err != nil {
-		return wrapInvalid("recipe_digest: %v", err)
-	}
-	if err := validateCleanText("recipe_note", pred.RecipeNote, speculum.MaxRecipeNoteBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("builder_label", pred.BuilderLabel, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	if err := validateLowerHex("signer_id", pred.SignerID, 64); err != nil {
-		return err
-	}
-	if err := validateLowerHex("signer_ed25519_sha256", pred.SignerEd25519SHA256, 64); err != nil {
-		return err
-	}
 	if err := validateRFC3339("created_at_utc", pred.CreatedAtUTC, false); err != nil {
 		return err
 	}
 	if err := validateRFC3339("expires_at_utc", pred.ExpiresAtUTC, true); err != nil {
 		return err
 	}
-	if err := validateCleanText("method", pred.Method, speculum.MaxLabelBytes, true); err != nil {
+	res, ferr := interopfari.TryValidateProvenanceFields(interopfari.ProvenanceFieldsIn{
+		ArtifactSize: pred.ArtifactSize, SourceRevision: pred.SourceRevision, RecipeDigest: pred.RecipeDigest,
+		RecipeNote: pred.RecipeNote, BuilderLabel: pred.BuilderLabel, SignerId: pred.SignerID, SignerEd25519: pred.SignerEd25519SHA256,
+		Method: pred.Method, MethodPolicySha256: pred.MethodPolicySHA256, OperatorId: pred.OperatorID,
+		HostId: pred.HostID, IsolationDomain: pred.IsolationDomain,
+		Utf8Ok: utf8.ValidString(pred.SourceRevision) && utf8.ValidString(pred.RecipeNote) && utf8.ValidString(pred.BuilderLabel) &&
+			utf8.ValidString(pred.Method) && utf8.ValidString(pred.OperatorID) && utf8.ValidString(pred.HostID) && utf8.ValidString(pred.IsolationDomain),
+	})
+	if err := checkInteropResult("speculum predicate", res, ferr); err != nil {
 		return err
 	}
-	if pred.MethodPolicySHA256 != "" {
-		if err := speculum.ValidateSHA256(pred.MethodPolicySHA256); err != nil {
-			return wrapInvalid("method_policy_sha256: %v", err)
-		}
-	}
-	if pred.ArtifactSize < 0 {
-		return wrapInvalid("artifact_size must be >= 0")
-	}
-	if err := validateCleanText("operator_id", pred.OperatorID, speculum.MaxLabelBytes, true); err != nil {
+	if err := validateEnvMap(pred.Environment); err != nil {
 		return err
-	}
-	if err := validateCleanText("host_id", pred.HostID, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("isolation_domain", pred.IsolationDomain, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	for k, v := range pred.Environment {
-		if err := validateCleanText("environment.key", k, speculum.MaxLabelBytes, false); err != nil {
-			return err
-		}
-		if err := validateCleanText("environment.value", v, MaxPropertyValueBytes, true); err != nil {
-			return err
-		}
 	}
 
 	out.BuilderID = SpeculumBuilderPrefix + pred.SignerID
@@ -920,138 +882,72 @@ func importSpeculumPredicate(rawPredicate []byte, out *ImportedProvenance) error
 	return nil
 }
 
-func enforceImportOptions(out *ImportedProvenance, opts ImportOptions) error {
-	if opts.RequireArtifactSize && !out.HasArtifactSize {
-		return wrapMissing("imported statement does not carry artifact size")
-	}
-	if opts.ExpectedArtifactSHA256 != "" {
-		if err := speculum.ValidateSHA256(opts.ExpectedArtifactSHA256); err != nil {
-			return wrapInvalid("expected_artifact_sha256: %v", err)
-		}
-		if out.Attestation.ArtifactSHA256 != opts.ExpectedArtifactSHA256 {
-			return wrapDigestMismatch("statement artifact sha256 %s != expected %s", out.Attestation.ArtifactSHA256, opts.ExpectedArtifactSHA256)
-		}
-	}
-	if opts.ExpectedSourceRevision != "" && out.Attestation.SourceRevision != opts.ExpectedSourceRevision {
-		return wrapInvalid("statement source_revision %q != expected %q", out.Attestation.SourceRevision, opts.ExpectedSourceRevision)
-	}
-	if opts.ExpectedRecipeDigest != "" {
-		if err := speculum.ValidateSHA256(opts.ExpectedRecipeDigest); err != nil {
-			return wrapInvalid("expected_recipe_digest: %v", err)
-		}
-		if out.Attestation.RecipeDigest != opts.ExpectedRecipeDigest {
-			return wrapDigestMismatch("statement recipe_digest %s != expected %s", out.Attestation.RecipeDigest, opts.ExpectedRecipeDigest)
-		}
-	}
-	if opts.ExpectedMethod != "" && out.Method != opts.ExpectedMethod {
-		return wrapInvalid("statement method %q != expected %q", out.Method, opts.ExpectedMethod)
-	}
-	if opts.ExpectedMethodPolicySHA256 != "" {
-		if err := speculum.ValidateSHA256(opts.ExpectedMethodPolicySHA256); err != nil {
-			return wrapInvalid("expected_method_policy_sha256: %v", err)
-		}
-		if out.MethodPolicySHA256 != opts.ExpectedMethodPolicySHA256 {
-			return wrapDigestMismatch("statement method_policy_sha256 %s != expected %s", out.MethodPolicySHA256, opts.ExpectedMethodPolicySHA256)
-		}
-	}
-	if opts.RequireSpeculumSigner || opts.ExpectedSigner != nil {
-		if out.Attestation.SignerID == "" || out.Attestation.SignerEd25519Hash == "" {
-			return wrapMissing("statement is missing Speculum signer identity metadata")
-		}
-	}
-	if opts.ExpectedSigner != nil {
-		if err := speculum.ValidatePublicKey(*opts.ExpectedSigner); err != nil {
-			return fmt.Errorf("%w: %v", ErrSignatureInvalid, err)
-		}
-		if out.Attestation.SignerID != opts.ExpectedSigner.ID() {
-			return wrapSignatureInvalid("statement signer_id %s != pinned %s", out.Attestation.SignerID, opts.ExpectedSigner.ID())
-		}
-		wantEd := speculum.Ed25519Fingerprint(opts.ExpectedSigner.Signing)
-		if out.Attestation.SignerEd25519Hash != wantEd {
-			return wrapSignatureInvalid("statement signer_ed25519_sha256 %s != pinned %s", out.Attestation.SignerEd25519Hash, wantEd)
-		}
-	}
-	return nil
-}
-
-func validateProvenanceInput(input ProvenanceInput) error {
-	att := input.Attestation
-	if err := validateArtifactNameClean(att.ArtifactName); err != nil {
-		return err
-	}
-	if err := speculum.ValidateSHA256(att.ArtifactSHA256); err != nil {
-		return wrapInvalid("artifact_sha256: %v", err)
-	}
-	if att.ArtifactSize < 0 {
-		return wrapInvalid("artifact_size must be >= 0")
-	}
-	if (att.ArtifactSize == 0) != (att.ArtifactSHA256 == emptyFileSHA256) {
-		return wrapDigestMismatch("artifact_size %d inconsistent with artifact_sha256 %s", att.ArtifactSize, att.ArtifactSHA256)
-	}
-	if err := validateCleanText("source_revision", att.SourceRevision, speculum.MaxSourceRevisionBytes, false); err != nil {
-		return err
-	}
-	if err := speculum.ValidateSHA256(att.RecipeDigest); err != nil {
-		return wrapInvalid("recipe_digest: %v", err)
-	}
-	if err := validateCleanText("recipe_note", att.RecipeNote, speculum.MaxRecipeNoteBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("builder_label", att.BuilderLabel, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	if err := validateLowerHex("signer_id", att.SignerID, 64); err != nil {
-		return err
-	}
-	if err := validateLowerHex("signer_ed25519_sha256", att.SignerEd25519Hash, 64); err != nil {
-		return err
-	}
-	if err := validateRFC3339("created_at_utc", att.CreatedAtUTC, false); err != nil {
-		return err
-	}
-	if err := validateRFC3339("expires_at_utc", input.ExpiresAtUTC, true); err != nil {
-		return err
-	}
-	if input.ExpiresAtUTC != "" {
-		ct, _ := time.Parse(time.RFC3339Nano, att.CreatedAtUTC)
-		et, _ := time.Parse(time.RFC3339Nano, input.ExpiresAtUTC)
-		if !et.After(ct) {
-			return wrapInvalid("expires_at_utc must be after created_at_utc")
-		}
-	}
-	if err := validateCleanText("method", input.Method, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	if input.MethodPolicySHA256 != "" {
-		if err := speculum.ValidateSHA256(input.MethodPolicySHA256); err != nil {
-			return wrapInvalid("method_policy_sha256: %v", err)
-		}
-	}
-	if err := validateCleanText("operator_id", input.OperatorID, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("host_id", input.HostID, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("isolation_domain", input.IsolationDomain, speculum.MaxLabelBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("builder_id", input.BuilderID, MaxNameBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("invocation_id", input.InvocationID, MaxNameBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText("build_type", input.BuildType, MaxNameBytes, true); err != nil {
-		return err
-	}
-	for k, v := range input.Environment {
+func validateEnvMap(env map[string]string) error {
+	for k, v := range env {
 		if err := validateCleanText("environment.key", k, speculum.MaxLabelBytes, false); err != nil {
 			return err
 		}
 		if err := validateCleanText("environment.value", v, MaxPropertyValueBytes, true); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func enforceImportOptions(out *ImportedProvenance, opts ImportOptions) error {
+	var pinnedID, pinnedEd string
+	if opts.ExpectedSigner != nil {
+		if err := speculum.ValidatePublicKey(*opts.ExpectedSigner); err != nil {
+			return fmt.Errorf("%w: %v", ErrSignatureInvalid, err)
+		}
+		pinnedID = opts.ExpectedSigner.ID()
+		pinnedEd = speculum.Ed25519Fingerprint(opts.ExpectedSigner.Signing)
+	}
+	res, ferr := interopfari.TryValidateImportOptions(interopfari.ImportOptsCheckIn{
+		RequireArtifactSize: opts.RequireArtifactSize, HasArtifactSize: out.HasArtifactSize,
+		ExpectedArtifactSha256: opts.ExpectedArtifactSHA256, GotArtifactSha256: out.Attestation.ArtifactSHA256,
+		ExpectedSourceRevision: opts.ExpectedSourceRevision, GotSourceRevision: out.Attestation.SourceRevision,
+		ExpectedRecipeDigest: opts.ExpectedRecipeDigest, GotRecipeDigest: out.Attestation.RecipeDigest,
+		ExpectedMethod: opts.ExpectedMethod, GotMethod: out.Method,
+		ExpectedMethodPolicySha256: opts.ExpectedMethodPolicySHA256, GotMethodPolicySha256: out.MethodPolicySHA256,
+		RequireSigner: opts.RequireSpeculumSigner, GotSignerId: out.Attestation.SignerID, GotSignerEd25519: out.Attestation.SignerEd25519Hash,
+		HasPinnedSigner: opts.ExpectedSigner != nil, PinnedId: pinnedID, PinnedEd25519: pinnedEd,
+	})
+	return checkInteropResult("import options", res, ferr)
+}
+
+func validateProvenanceInput(input ProvenanceInput) error {
+	att := input.Attestation
+	if err := validateRFC3339("created_at_utc", att.CreatedAtUTC, false); err != nil {
+		return err
+	}
+	if err := validateRFC3339("expires_at_utc", input.ExpiresAtUTC, true); err != nil {
+		return err
+	}
+	expAfter := true
+	if input.ExpiresAtUTC != "" {
+		ct, _ := time.Parse(time.RFC3339Nano, att.CreatedAtUTC)
+		et, _ := time.Parse(time.RFC3339Nano, input.ExpiresAtUTC)
+		expAfter = et.After(ct)
+	}
+	res, ferr := interopfari.TryValidateProvenanceFields(interopfari.ProvenanceFieldsIn{
+		CheckArtifact: true, ArtifactName: att.ArtifactName, ArtifactSha256: att.ArtifactSHA256, EmptyFileSha256: emptyFileSHA256,
+		ArtifactSize: att.ArtifactSize, SourceRevision: att.SourceRevision, RecipeDigest: att.RecipeDigest,
+		RecipeNote: att.RecipeNote, BuilderLabel: att.BuilderLabel, SignerId: att.SignerID, SignerEd25519: att.SignerEd25519Hash,
+		Method: input.Method, MethodPolicySha256: input.MethodPolicySHA256, OperatorId: input.OperatorID,
+		HostId: input.HostID, IsolationDomain: input.IsolationDomain, BuilderId: input.BuilderID,
+		InvocationId: input.InvocationID, BuildType: input.BuildType,
+		HasExpires: input.ExpiresAtUTC != "", ExpiresAfterCreated: expAfter,
+		Utf8Ok: utf8.ValidString(att.ArtifactName) && utf8.ValidString(att.SourceRevision) && utf8.ValidString(att.RecipeNote) &&
+			utf8.ValidString(att.BuilderLabel) && utf8.ValidString(input.Method) && utf8.ValidString(input.OperatorID) &&
+			utf8.ValidString(input.HostID) && utf8.ValidString(input.IsolationDomain) && utf8.ValidString(input.BuilderID) &&
+			utf8.ValidString(input.InvocationID) && utf8.ValidString(input.BuildType),
+	})
+	if err := checkInteropResult("provenance input", res, ferr); err != nil {
+		return err
+	}
+	if err := validateEnvMap(input.Environment); err != nil {
+		return err
 	}
 	for i, dep := range input.Dependencies {
 		if err := validateResourceDescriptor(fmt.Sprintf("dependencies[%d]", i), dep, false); err != nil {
@@ -1062,35 +958,18 @@ func validateProvenanceInput(input ProvenanceInput) error {
 }
 
 func validateArtifactNameClean(name string) error {
-	if err := validateCleanText("artifact_name", name, speculum.MaxLabelBytes, false); err != nil {
-		return err
-	}
-	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return wrapInvalid("artifact_name %q must be a clean filename without path separators", name)
-	}
-	return nil
+	res, ferr := interopfari.TryValidateArtifactNameClean(name, utf8.ValidString(name))
+	return checkInteropResult("artifact_name", res, ferr)
 }
 
 func validateResourceDescriptor(label string, rd ResourceDescriptor, requireSHA256 bool) error {
-	if rd.Name == "" && rd.URI == "" && len(rd.Digest) == 0 {
-		return wrapMissing("%s ResourceDescriptor must specify name, uri, or digest", label)
-	}
-	if err := validateCleanText(label+".name", rd.Name, MaxNameBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText(label+".uri", rd.URI, MaxNameBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText(label+".downloadLocation", rd.DownloadLocation, MaxNameBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText(label+".mediaType", rd.MediaType, MaxNameBytes, true); err != nil {
+	uok := utf8.ValidString(label) && utf8.ValidString(rd.Name) && utf8.ValidString(rd.URI) && utf8.ValidString(rd.DownloadLocation) && utf8.ValidString(rd.MediaType)
+	res, ferr := interopfari.TryValidateResourceDescriptor(label, rd.Name, rd.URI, rd.DownloadLocation, rd.MediaType, len(rd.Digest) > 0, uok)
+	if err := checkInteropResult(label, res, ferr); err != nil {
 		return err
 	}
 	if requireSHA256 || len(rd.Digest) > 0 {
-		if err := validateDigestMap(label, rd.Digest, requireSHA256); err != nil {
-			return err
-		}
+		return validateDigestMap(label, rd.Digest, requireSHA256)
 	}
 	return nil
 }

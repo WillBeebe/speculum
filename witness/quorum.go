@@ -14,10 +14,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 	"github.com/WillBeebe/speculum/tessera"
 )
 
@@ -68,18 +69,10 @@ type RevocationRecord = speculum.RevocationRecord
 
 // ValidateMethod verifies that method is one of the 7 pre-agreed Speculum verification modes.
 func ValidateMethod(method string) error {
-	switch method {
-	case MethodByte,
-		MethodStructural,
-		MethodBehavioral,
-		MethodNumerical,
-		MethodStatistical,
-		MethodEnvironment,
-		MethodProvenance:
+	if ok, err := corequorumfari.TryIsValidWitnessMethod(method); err == nil && ok {
 		return nil
-	default:
-		return fmt.Errorf("unsupported verification method %q", method)
 	}
+	return fmt.Errorf("unsupported verification method %q", method)
 }
 
 // QuorumInputs holds the locally pinned inputs, verification mode, and method policy digest.
@@ -92,17 +85,12 @@ type QuorumInputs struct {
 }
 
 func (i QuorumInputs) validate() error {
-	if speculum.ValidateSHA256(i.Source) != nil || speculum.ValidateSHA256(i.Recipe) != nil {
-		return errors.New("source and recipe require lowercase SHA-256 digests")
+	res, err := corequorumfari.TryValidateWitnessQuorumInputs(i.Source, i.Recipe, i.Method, i.MethodPolicySHA256, i.CapsulePolicySHA256)
+	if err != nil {
+		return errors.New("source, recipe, or policy digest invalid")
 	}
-	if err := ValidateMethod(i.Method); err != nil {
-		return err
-	}
-	if speculum.ValidateSHA256(i.MethodPolicySHA256) != nil {
-		return errors.New("method_policy_sha256 requires a lowercase SHA-256 digest")
-	}
-	if i.CapsulePolicySHA256 != "" && speculum.ValidateSHA256(i.CapsulePolicySHA256) != nil {
-		return errors.New("capsule_policy_sha256 requires a lowercase SHA-256 digest")
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }
@@ -413,29 +401,19 @@ func (j *QuorumJob) Respond(opts QuorumRespondOptions) (WitnessEnvelope, error) 
 	if artifactName == "" {
 		artifactName = "output"
 	}
-	if err := validateArtifactName(artifactName); err != nil {
-		return zero, err
-	}
 	digest, err := speculum.HashFile(opts.ArtifactPath)
 	if err != nil {
 		return zero, err
 	}
-	if j.inputs.Method == MethodByte {
-		if opts.MethodDigest != "" && opts.MethodDigest != digest.SHA256 {
-			return zero, errors.New("byte method_digest must match artifact_sha256 when specified")
+	rRes, err := corequorumfari.TryValidateWitnessRespond(artifactName, utf8.ValidString(artifactName), j.inputs.Method, opts.MethodDigest, digest.SHA256, j.req.CapsuleManifestDigest, opts.CapsuleSHA256)
+	if err != nil {
+		if err := validateArtifactName(artifactName); err != nil {
+			return zero, err
 		}
-	} else {
-		if speculum.ValidateSHA256(opts.MethodDigest) != nil {
-			return zero, errors.New("non-byte verification requires lowercase SHA-256 method_digest")
-		}
+		return zero, errors.New("invalid witness response inputs")
 	}
-	if j.req.CapsuleManifestDigest != "" {
-		if opts.CapsuleSHA256 == "" {
-			return zero, errors.New("capsule_sha256 is required for capsule-bound quorum request")
-		}
-	}
-	if opts.CapsuleSHA256 != "" && speculum.ValidateSHA256(opts.CapsuleSHA256) != nil {
-		return zero, errors.New("capsule_sha256 requires a lowercase SHA-256 digest")
+	if !rRes.Ok {
+		return zero, errors.New(rRes.Message)
 	}
 
 	nowStr := nowUTC.Format(time.RFC3339Nano)
@@ -538,44 +516,39 @@ func (j *QuorumJob) verifyWitness(builderID string, reply *WitnessEnvelope, now 
 	if err != nil || !bytes.Equal(reply.Proof.PayloadBytes, canonical) {
 		return zero, errors.New("noncanonical witness payload bytes")
 	}
-	if verified.Schema != WitnessPayloadSchema ||
-		verified.RequestID != j.id ||
-		verified.Role != member.Role ||
-		verified.BuilderID != member.ID ||
-		verified.OperatorID != member.OperatorID ||
-		verified.HostID != member.HostID ||
-		verified.IsolationDomain != member.IsolationDomain ||
-		verified.SignerID != member.Key.ID() ||
-		verified.SourceRevision != j.inputs.Source ||
-		verified.RecipeDigest != j.inputs.Recipe ||
-		verified.Method != j.inputs.Method ||
-		verified.MethodPolicySHA256 != j.inputs.MethodPolicySHA256 ||
-		verified.CreatedAtUTC != reply.Proof.CreatedAtUTC {
-		return zero, errors.New("witness reply does not match pinned quorum member, request, or method")
-	}
-	if err := validateArtifactName(verified.ArtifactName); err != nil {
-		return zero, err
-	}
-	if speculum.ValidateSHA256(verified.ArtifactSHA256) != nil || verified.ArtifactSize < 0 {
-		return zero, errors.New("invalid witness artifact digest or size")
-	}
-	if (verified.ArtifactSize == 0) != (verified.ArtifactSHA256 == emptyFileSHA256) {
-		return zero, errors.New("artifact_size is inconsistent with artifact_sha256")
-	}
-	if j.inputs.Method == MethodByte {
-		if verified.MethodDigest != "" && verified.MethodDigest != verified.ArtifactSHA256 {
-			return zero, errors.New("byte method_digest disagrees with artifact_sha256")
+	pinnedMatch := verified.Schema == WitnessPayloadSchema &&
+		verified.RequestID == j.id &&
+		verified.Role == member.Role &&
+		verified.BuilderID == member.ID &&
+		verified.OperatorID == member.OperatorID &&
+		verified.HostID == member.HostID &&
+		verified.IsolationDomain == member.IsolationDomain &&
+		verified.SignerID == member.Key.ID() &&
+		verified.SourceRevision == j.inputs.Source &&
+		verified.RecipeDigest == j.inputs.Recipe &&
+		verified.Method == j.inputs.Method &&
+		verified.MethodPolicySHA256 == j.inputs.MethodPolicySHA256 &&
+		verified.CreatedAtUTC == reply.Proof.CreatedAtUTC
+	bRes, err := corequorumfari.TryValidateWitnessReplyBinding(corequorumfari.WitnessReplyBindIn{
+		PinnedMatch:              pinnedMatch,
+		ArtifactName:             verified.ArtifactName,
+		ArtifactNameUtf8:         utf8.ValidString(verified.ArtifactName),
+		ArtifactSha256:           verified.ArtifactSHA256,
+		ArtifactSize:             verified.ArtifactSize,
+		Method:                   j.inputs.Method,
+		MethodDigest:             verified.MethodDigest,
+		CapsuleSha256:            verified.CapsuleSHA256,
+		ReqCapsuleManifestDigest: j.req.CapsuleManifestDigest,
+		AllowCapsuleHashMismatch: allowCapsuleHashMismatch,
+	})
+	if err != nil {
+		if aerr := validateArtifactName(verified.ArtifactName); aerr != nil {
+			return zero, aerr
 		}
-	} else if speculum.ValidateSHA256(verified.MethodDigest) != nil {
-		return zero, errors.New("non-byte witness reply missing valid method_digest")
+		return zero, errors.New("invalid witness reply fields")
 	}
-	if verified.CapsuleSHA256 != "" && speculum.ValidateSHA256(verified.CapsuleSHA256) != nil {
-		return zero, errors.New("invalid witness capsule_sha256")
-	}
-	if j.req.CapsuleManifestDigest != "" && !allowCapsuleHashMismatch {
-		if verified.CapsuleSHA256 != j.req.CapsuleManifestDigest {
-			return zero, errors.New("witness reply capsule_sha256 does not match bound capsule_manifest_digest")
-		}
+	if !bRes.Ok {
+		return zero, errors.New(bRes.Message)
 	}
 
 	when, err := parseUTC(verified.CreatedAtUTC)
@@ -895,245 +868,102 @@ func (j *QuorumJob) EvaluateQuorum(opts QuorumEvalOptions) QuorumResult {
 	}
 	res.UnavailableBuilders = unavailable
 
-	// Precedence 2: Verified revocations effective at now.
-	for _, rev := range activeRevs {
-		switch rev.rec.Payload.TargetKind {
-		case "recipe_digest":
-			if rev.rec.Payload.TargetValue == j.inputs.Recipe {
-				res.Verdict = VerdictRevoked
-				res.Issues = append(res.Issues, fmt.Sprintf("recipe revoked: %s", rev.rec.Payload.Reason))
-				return res
-			}
-		case "capsule_sha256":
-			if (j.req.CapsuleManifestDigest != "" && rev.rec.Payload.TargetValue == j.req.CapsuleManifestDigest) ||
-				(res.CapsuleSHA256 != "" && rev.rec.Payload.TargetValue == res.CapsuleSHA256) {
-				res.Verdict = VerdictRevoked
-				res.Issues = append(res.Issues, fmt.Sprintf("capsule revoked: %s", rev.rec.Payload.Reason))
-				return res
-			}
-		}
-		if rev.matchesMember(j.cfg.Owner) {
-			res.Verdict = VerdictRevoked
-			res.Issues = append(res.Issues, fmt.Sprintf("owner revoked: %s", rev.rec.Payload.Reason))
-			return res
-		}
-		if rev.rec.Payload.TargetKind == "artifact_sha256" && rev.rec.Payload.TargetValue == res.OwnerSHA256 {
-			res.Verdict = VerdictRevoked
-			res.Issues = append(res.Issues, fmt.Sprintf("owner artifact revoked: %s", rev.rec.Payload.Reason))
-			return res
+	// Precedence 2..7: Revocations, expiry, staleness, clustering, independence, and verdict via Fari 5.
+	fMembers := make([]corequorumfari.WitnessMemberIn, len(j.cfg.Members()))
+	for i, m := range j.cfg.Members() {
+		fMembers[i] = corequorumfari.WitnessMemberIn{
+			Id: m.ID, KeyId: m.Key.ID(), EdFp: speculum.Ed25519Fingerprint(m.Key.Signing),
+			OperatorId: m.OperatorID, HostId: m.HostID, IsOwner: m.ID == j.cfg.Owner.ID,
 		}
 	}
-
-	revokedSet := make(map[string]bool)
-	for i := range evals {
-		for _, rev := range activeRevs {
-			hit := rev.matchesMember(evals[i].member) ||
-				(rev.rec.Payload.TargetKind == "artifact_sha256" && rev.rec.Payload.TargetValue == evals[i].payload.ArtifactSHA256) ||
-				(rev.rec.Payload.TargetKind == "capsule_sha256" &&
-					((evals[i].capsuleSHA256 != "" && rev.rec.Payload.TargetValue == evals[i].capsuleSHA256) ||
-						(evals[i].payload.CapsuleSHA256 != "" && rev.rec.Payload.TargetValue == evals[i].payload.CapsuleSHA256)))
-			if hit {
-				evals[i].revoked = true
-				revokedSet[evals[i].member.ID] = true
-				res.Issues = append(res.Issues, fmt.Sprintf("builder %s revoked: %s", evals[i].member.ID, rev.rec.Payload.Reason))
-			}
+	fEvals := make([]corequorumfari.WitnessEvalIn, len(evals))
+	for i, ev := range evals {
+		fEvals[i] = corequorumfari.WitnessEvalIn{
+			MemberId: ev.member.ID, KeyId: ev.member.Key.ID(), EdFp: speculum.Ed25519Fingerprint(ev.member.Key.Signing),
+			OperatorId: ev.member.OperatorID, HostId: ev.member.HostID,
+			ArtifactSha256: ev.payload.ArtifactSHA256, PayloadCapsuleSha: ev.payload.CapsuleSHA256,
+			CapsuleSha: ev.capsuleSHA256, EquivKey: ev.equivKey, Expired: ev.expired,
 		}
 	}
-	for _, w := range j.cfg.Witnesses {
-		for _, rev := range activeRevs {
-			if rev.matchesMember(w) {
-				revokedSet[w.ID] = true
-			}
-		}
+	fRevs := make([]corequorumfari.WitnessRevIn, len(activeRevs))
+	for i, rv := range activeRevs {
+		fRevs[i] = corequorumfari.WitnessRevIn{TargetKind: rv.rec.Payload.TargetKind, TargetValue: rv.rec.Payload.TargetValue}
 	}
-	unrevokedConfiguredOps := make(map[string]struct{})
-	unrevokedConfiguredHosts := make(map[string]struct{})
-	unrevokedConfiguredCount := 0
-	for _, m := range j.cfg.Members() {
-		if !revokedSet[m.ID] {
-			unrevokedConfiguredCount++
-			unrevokedConfiguredOps[m.OperatorID] = struct{}{}
-			unrevokedConfiguredHosts[m.HostID] = struct{}{}
-		}
-	}
-	var unrevokedEvals []evaluatedBuilder
-	for _, ev := range evals {
-		if !ev.revoked {
-			unrevokedEvals = append(unrevokedEvals, ev)
-		}
-	}
-	if unrevokedConfiguredCount < j.cfg.K ||
-		len(unrevokedConfiguredOps) < j.cfg.MinDistinctOperators ||
-		len(unrevokedConfiguredHosts) < j.cfg.MinDistinctHosts ||
-		(len(revokedSet) > 0 && len(unrevokedEvals) < j.cfg.K) {
-		res.Verdict = VerdictRevoked
-		if len(res.Issues) == 0 {
-			res.Issues = append(res.Issues, "revocation reduced unrevoked builders below quorum")
-		}
+	staleTrim := strings.TrimSpace(opts.StaleReason)
+	qOut, err := corequorumfari.TryEvaluateWitnessQuorumCore(
+		int64(j.cfg.K), int64(j.cfg.MinDistinctOperators), int64(j.cfg.MinDistinctHosts),
+		j.cfg.Owner.ID, j.cfg.Owner.Key.ID(), speculum.Ed25519Fingerprint(j.cfg.Owner.Key.Signing), res.OwnerSHA256,
+		j.inputs.Recipe, j.req.CapsuleManifestDigest, res.CapsuleSHA256,
+		j.inputs.Method == MethodByte, !now.Before(j.expires), staleTrim != "", opts.IndeterminateMargin, int64(len(unavailable)),
+		fMembers, fEvals, fRevs,
+	)
+	if err != nil {
+		res.Verdict = VerdictUnverifiable
+		res.Issues = append(res.Issues, fmt.Sprintf("quorum policy evaluation: %v", err))
 		return res
 	}
-
-	// Precedence 3: Expiry.
-	if !now.Before(j.expires) {
-		res.Verdict = VerdictExpired
+	for _, h := range qOut.RevHits {
+		reason := activeRevs[h.RevIdx].rec.Payload.Reason
+		if msg, err := corequorumfari.TryFormatRevHitIssue(h.Kind, h.BuilderId, reason); err == nil {
+			res.Issues = append(res.Issues, msg)
+		} else {
+			res.Issues = append(res.Issues, fmt.Sprintf("builder %s revoked: %s", h.BuilderId, reason))
+		}
+	}
+	for _, eb := range qOut.ExpiredBuilders {
+		res.Issues = append(res.Issues, fmt.Sprintf("builder %s reply expired", eb))
+	}
+	res.Verdict = qOut.Verdict
+	res.ValidCount = int(qOut.ValidCount)
+	res.AgreeingCount = int(qOut.AgreeingCount)
+	res.DistinctOperators = int(qOut.DistinctOperators)
+	res.DistinctHosts = int(qOut.DistinctHosts)
+	res.AgreedArtifactSHA256 = qOut.AgreedArtifactSha256
+	if len(qOut.AgreeingBuilders) > 0 {
+		res.AgreeingBuilders = append(res.AgreeingBuilders, qOut.AgreeingBuilders...)
+	}
+	if len(qOut.DisagreeingBuilders) > 0 {
+		res.DisagreeingBuilders = append(res.DisagreeingBuilders, qOut.DisagreeingBuilders...)
+	}
+	if qOut.NeedFirstDiff {
+		var bestCluster, activeEvals []evaluatedBuilder
+		activeSet := make(map[string]bool, len(qOut.AgreeingBuilders)+len(qOut.DisagreeingBuilders))
+		for _, id := range qOut.AgreeingBuilders {
+			activeSet[id] = true
+		}
+		for _, id := range qOut.DisagreeingBuilders {
+			activeSet[id] = true
+		}
+		for _, ev := range evals {
+			if activeSet[ev.member.ID] {
+				activeEvals = append(activeEvals, ev)
+				if ev.equivKey == qOut.BestKey {
+					bestCluster = append(bestCluster, ev)
+				}
+			}
+		}
+		res.FirstDifference = findFirstDifference(bestCluster, activeEvals, qOut.BestKey)
+	}
+	switch qOut.IssueCode {
+	case "revoked_below_quorum":
+		res.Issues = append(res.Issues, "revocation reduced unrevoked builders below quorum")
+	case "req_expired":
 		res.Issues = append(res.Issues, fmt.Sprintf("quorum request expired at %s", j.expires.Format(time.RFC3339Nano)))
-		return res
-	}
-	var activeEvals []evaluatedBuilder
-	expiredSubmitted := 0
-	for _, ev := range unrevokedEvals {
-		if ev.expired {
-			expiredSubmitted++
-			res.Issues = append(res.Issues, fmt.Sprintf("builder %s reply expired", ev.member.ID))
-			if ev.member.ID == j.cfg.Owner.ID {
-				res.Verdict = VerdictExpired
-				return res
-			}
-			continue
-		}
-		activeEvals = append(activeEvals, ev)
-	}
-	if expiredSubmitted > 0 && len(activeEvals) < j.cfg.K {
-		res.Verdict = VerdictExpired
-		return res
-	}
-
-	// Precedence 4: Upstream staleness.
-	if strings.TrimSpace(opts.StaleReason) != "" {
-		res.Verdict = VerdictStale
-		res.Issues = append(res.Issues, fmt.Sprintf("stale: %s", strings.TrimSpace(opts.StaleReason)))
-		return res
-	}
-
-	// Precedence 5 & 6: Cluster valid independent builders by equivalence key.
-	res.ValidCount = len(activeEvals)
-	clusters := make(map[string][]evaluatedBuilder)
-	for _, ev := range activeEvals {
-		clusters[ev.equivKey] = append(clusters[ev.equivKey], ev)
-	}
-
-	bestKey, bestCluster := pickBestCluster(clusters, j.cfg.Owner.ID)
-	ops, hosts := distinctOperatorsAndHosts(bestCluster)
-	res.AgreeingCount = len(bestCluster)
-	res.DistinctOperators = ops
-	res.DistinctHosts = hosts
-	for _, ev := range bestCluster {
-		res.AgreeingBuilders = append(res.AgreeingBuilders, ev.member.ID)
-	}
-	for _, ev := range activeEvals {
-		if ev.equivKey != bestKey {
-			res.DisagreeingBuilders = append(res.DisagreeingBuilders, ev.member.ID)
-		}
-	}
-
-	if len(bestCluster) >= j.cfg.K {
-		if opts.IndeterminateMargin {
-			res.Verdict = VerdictInconclusive
-			res.Issues = append(res.Issues, "method tolerance within indeterminate margin")
-			return res
-		}
-		if ops < j.cfg.MinDistinctOperators || hosts < j.cfg.MinDistinctHosts {
-			res.Verdict = VerdictUnverifiable
-			res.Issues = append(res.Issues, fmt.Sprintf("insufficient independence: distinct_operators=%d (min %d), distinct_hosts=%d (min %d)",
-				ops, j.cfg.MinDistinctOperators, hosts, j.cfg.MinDistinctHosts))
-			return res
-		}
-		res.Verdict = VerdictReproduced
-		res.AgreedArtifactSHA256 = bestCluster[0].payload.ArtifactSHA256
-		return res
-	}
-
-	// Precedence 7: Below-K outcomes (signed_mismatch vs inconclusive vs unavailable).
-	absentCount := len(unavailable)
-	if len(clusters) <= 1 {
-		res.Verdict = VerdictUnavailable
-		return res
-	}
-
-	if j.inputs.Method == MethodByte {
-		res.FirstDifference = findFirstDifference(bestCluster, activeEvals, bestKey)
-	}
-
-	if opts.IndeterminateMargin {
-		res.Verdict = VerdictInconclusive
+	case "stale":
+		res.Issues = append(res.Issues, fmt.Sprintf("stale: %s", staleTrim))
+	case "indeterminate_margin":
+		res.Issues = append(res.Issues, "method tolerance within indeterminate margin")
+	case "insufficient_independence":
+		res.Issues = append(res.Issues, fmt.Sprintf("insufficient independence: distinct_operators=%d (min %d), distinct_hosts=%d (min %d)",
+			res.DistinctOperators, j.cfg.MinDistinctOperators, res.DistinctHosts, j.cfg.MinDistinctHosts))
+	case "indeterminate_conflict":
 		res.Issues = append(res.Issues, "conflicting outputs inside indeterminate tolerance zone")
-		return res
-	}
-
-	if len(clusters) >= 3 && countClustersWithSize(clusters, len(bestCluster)) >= 2 {
-		res.Verdict = VerdictInconclusive
+	case "multi_way_tie":
 		res.Issues = append(res.Issues, "multi-way conflict with undecided cluster ties")
-		return res
-	}
-
-	if len(bestCluster)+absentCount < j.cfg.K {
-		res.Verdict = VerdictSignedMismatch
-		return res
-	}
-	if len(activeEvals) >= j.cfg.K {
-		res.Verdict = VerdictInconclusive
+	case "split_without_k":
 		res.Issues = append(res.Issues, "quorum replies received without reaching k-consensus")
-		return res
 	}
-	res.Verdict = VerdictUnavailable
 	return res
-}
-
-func pickBestCluster(clusters map[string][]evaluatedBuilder, ownerID string) (string, []evaluatedBuilder) {
-	var bestKey string
-	var best []evaluatedBuilder
-	bestHasOwner := false
-	bestOps := -1
-	bestHosts := -1
-
-	keys := make([]string, 0, len(clusters))
-	for k := range clusters {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-
-	for _, k := range keys {
-		c := clusters[k]
-		hasOwner := false
-		for _, ev := range c {
-			if ev.member.ID == ownerID {
-				hasOwner = true
-				break
-			}
-		}
-		ops, hosts := distinctOperatorsAndHosts(c)
-		better := len(c) > len(best) ||
-			(len(c) == len(best) && hasOwner && !bestHasOwner) ||
-			(len(c) == len(best) && hasOwner == bestHasOwner && ops+hosts > bestOps+bestHosts)
-		if better {
-			bestKey = k
-			best = c
-			bestHasOwner = hasOwner
-			bestOps = ops
-			bestHosts = hosts
-		}
-	}
-	return bestKey, best
-}
-
-func distinctOperatorsAndHosts(list []evaluatedBuilder) (int, int) {
-	ops := make(map[string]struct{}, len(list))
-	hosts := make(map[string]struct{}, len(list))
-	for _, ev := range list {
-		ops[ev.member.OperatorID] = struct{}{}
-		hosts[ev.member.HostID] = struct{}{}
-	}
-	return len(ops), len(hosts)
-}
-
-func countClustersWithSize(clusters map[string][]evaluatedBuilder, size int) int {
-	n := 0
-	for _, c := range clusters {
-		if len(c) == size {
-			n++
-		}
-	}
-	return n
 }
 
 func findFirstDifference(best []evaluatedBuilder, all []evaluatedBuilder, bestKey string) *int64 {
@@ -1171,42 +1001,28 @@ func parseUTC(s string) (time.Time, error) {
 }
 
 func isLowerHex(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
+	ok, err := corequorumfari.TryIsValidHexDigest(s, 0)
+	return err == nil && ok
 }
 
 func validateArtifactName(name string) error {
-	if err := validateTextField("artifact_name", name, speculum.MaxLabelBytes); err != nil {
-		return err
+	res, err := corequorumfari.TryValidateArtifactNameClean(name, utf8.ValidString(name))
+	if err != nil {
+		return fmt.Errorf("artifact_name: %w", err)
 	}
-	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return errors.New("artifact_name must be a clean filename without path separators")
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }
 
 func validateTextField(name, val string, maxLen int) error {
-	if len(val) == 0 {
-		return fmt.Errorf("%s must not be empty", name)
+	res, err := corequorumfari.TryValidateText1024(name, val, uint64(maxLen), false, true, utf8.ValidString(val))
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
-	if len(val) > maxLen {
-		return fmt.Errorf("%s exceeds %d bytes", name, maxLen)
-	}
-	if strings.TrimSpace(val) != val {
-		return fmt.Errorf("%s must not have leading or trailing whitespace", name)
-	}
-	for _, r := range val {
-		if r == 0 || unicode.IsControl(r) {
-			return fmt.Errorf("%s contains disallowed control characters", name)
-		}
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }

@@ -932,3 +932,40 @@ func TestSigstoreAndDSSEMalformedJSON(t *testing.T) {
 		t.Fatalf("wrong mediaType sigstore err = %v, want ErrUnsupportedFormat", err)
 	}
 }
+
+func TestBindSBOMPreservesSHA256Past64Digests(t *testing.T) {
+	artHex := hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))
+	digests := map[string]string{"sha256": artHex}
+	for i := 0; i < 65; i++ {
+		k := "custom-" + string([]byte{'0' + byte(i/10), '0' + byte(i%10)})
+		digests[k] = hex.EncodeToString(bytes.Repeat([]byte{byte(i + 1)}, 32))
+	}
+	sbom := interop.CanonicalSBOM{
+		Schema:      interop.CanonicalSBOMSchema,
+		Format:      interop.SBOMFormatCycloneDX15,
+		SpecVersion: "1.5",
+		DocumentID:  "urn:uuid:12345678-1234-5234-8234-1234567890ab",
+		Packages: []interop.CanonicalPackage{{
+			ID:        "app-root",
+			Name:      "my-app",
+			IsPrimary: true,
+			Digests:   digests, // SHA256 empty, >64 digest keys with "sha256" inside Digests
+		}},
+	}
+	cd, err := interop.ComputeCanonicalSBOMDigest(sbom)
+	if err != nil {
+		t.Fatalf("ComputeCanonicalSBOMDigest: %v", err)
+	}
+	sbom.CanonicalSHA256 = cd
+	binding, err := interop.BindSBOMToProvenance(sbom, interop.ProvenanceBindingRequest{
+		ExpectedArtifactSHA256: artHex,
+		ExpectedArtifactName:   "my-app",
+		RequirePrimaryArtifact: true,
+	})
+	if err != nil {
+		t.Fatalf("BindSBOMToProvenance with >64 digests failed: %v", err)
+	}
+	if binding.BoundArtifactSHA256 != artHex {
+		t.Fatalf("BoundArtifactSHA256 = %q, want %q", binding.BoundArtifactSHA256, artHex)
+	}
+}

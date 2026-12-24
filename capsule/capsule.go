@@ -11,12 +11,27 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
 	"github.com/WillBeebe/speculum/farifile"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 	"github.com/WillBeebe/speculum/method"
 )
+
+func capErr(res corequorumfari.CoreErr, err error) error {
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrCapsuleInvalid, err)
+	}
+	if res.Ok {
+		return nil
+	}
+	if res.Code == "capsule_tampered" {
+		return fmt.Errorf("%w: %s", ErrCapsuleTampered, res.Message)
+	}
+	return fmt.Errorf("%w: %s", ErrCapsuleInvalid, res.Message)
+}
 
 // Pack creates a deterministic zip.Store .speculum archive containing canonical
 // policy/method.json, policy/quorum.json, attestations/*, verdict/comparison.json,
@@ -66,6 +81,8 @@ func Pack(opts PackOptions) ([]byte, PackResult, error) {
 	var (
 		verdict      string
 		reportSchema string
+		repMethod    string
+		repMP        string
 		compBytes    []byte
 	)
 	if opts.QuorumReport != nil {
@@ -73,58 +90,38 @@ func Pack(opts PackOptions) ([]byte, PackResult, error) {
 		if rep.Schema == "" {
 			rep.Schema = speculum.QuorumReportSchema
 		}
-		if rep.Schema != speculum.QuorumReportSchema {
-			return nil, PackResult{}, fmt.Errorf("%w: unexpected quorum report schema %q", ErrCapsuleInvalid, rep.Schema)
-		}
-		if !speculum.IsValidVerdict(rep.Verdict) {
-			return nil, PackResult{}, fmt.Errorf("%w: invalid verdict %q", ErrCapsuleInvalid, rep.Verdict)
-		}
-		if rep.Method != "" && rep.Method != canonMP.Method {
-			return nil, PackResult{}, fmt.Errorf("%w: report method %q disagrees with method_policy %q", ErrCapsuleInvalid, rep.Method, canonMP.Method)
-		}
-		rep.Method = canonMP.Method
-		if rep.MethodPolicySHA256 != "" && rep.MethodPolicySHA256 != mpHash {
-			return nil, PackResult{}, fmt.Errorf("%w: report method_policy_sha256 disagrees with method_policy", ErrCapsuleInvalid)
-		}
-		rep.MethodPolicySHA256 = mpHash
+		repMethod, repMP = string(rep.Method), rep.MethodPolicySHA256
+		rep.Method, rep.MethodPolicySHA256 = canonMP.Method, mpHash
+		verdict, reportSchema = string(rep.Verdict), rep.Schema
 		compBytes, err = json.Marshal(rep)
-		if err != nil {
-			return nil, PackResult{}, err
-		}
-		verdict = string(rep.Verdict)
-		reportSchema = rep.Schema
 	} else {
 		rep := *opts.ComparisonReport
 		if rep.Schema == "" {
 			rep.Schema = speculum.ComparisonReportSchema
 		}
-		if rep.Schema != speculum.ComparisonReportSchema {
-			return nil, PackResult{}, fmt.Errorf("%w: unexpected comparison report schema %q", ErrCapsuleInvalid, rep.Schema)
-		}
-		if !speculum.IsValidVerdict(rep.Verdict) {
-			return nil, PackResult{}, fmt.Errorf("%w: invalid verdict %q", ErrCapsuleInvalid, rep.Verdict)
-		}
+		verdict, reportSchema = string(rep.Verdict), rep.Schema
 		compBytes, err = json.Marshal(rep)
-		if err != nil {
-			return nil, PackResult{}, err
-		}
-		verdict = string(rep.Verdict)
-		reportSchema = rep.Schema
 	}
-
+	if err != nil {
+		return nil, PackResult{}, err
+	}
 	created := opts.CreatedAtUTC
 	if created.IsZero() {
 		created = time.Now().UTC()
 	} else {
 		created = created.UTC()
 	}
+	expSchema := speculum.ComparisonReportSchema
+	if opts.QuorumReport != nil {
+		expSchema = speculum.QuorumReportSchema
+	}
 	var expiresStr string
 	if !opts.ExpiresAtUTC.IsZero() {
-		exp := opts.ExpiresAtUTC.UTC()
-		if !exp.After(created) {
-			return nil, PackResult{}, fmt.Errorf("%w: expires_at_utc must be strictly after created_at_utc", ErrCapsuleInvalid)
-		}
-		expiresStr = exp.Format(time.RFC3339Nano)
+		expiresStr = opts.ExpiresAtUTC.UTC().Format(time.RFC3339Nano)
+	}
+	pRes, pErr := corequorumfari.TryValidateCapsulePackReport(opts.QuorumReport != nil, reportSchema, expSchema, verdict, repMethod, string(canonMP.Method), repMP, mpHash, !opts.ExpiresAtUTC.IsZero(), opts.ExpiresAtUTC.UTC().After(created))
+	if err := capErr(pRes, pErr); err != nil {
+		return nil, PackResult{}, err
 	}
 	if err := validateRetentionPolicy(opts.Retention, created); err != nil {
 		return nil, PackResult{}, err
@@ -566,18 +563,15 @@ func Verify(capsuleBytes []byte, opts VerifyOptions) (VerifyResult, error) {
 	res.RedactedCount = redactedCount
 	res.EncryptedCount = encryptedCount
 
-	// Bind caller expectations.
-	if opts.ExpectedMethod != "" && manifest.Method != opts.ExpectedMethod {
-		return fail(speculum.ReasonMethodMismatch, fmt.Errorf("%w: capsule method %q != expected %q", ErrCapsuleInvalid, manifest.Method, opts.ExpectedMethod))
-	}
-	if opts.ExpectedMethodPolicySHA256 != "" && manifest.MethodPolicySHA256 != opts.ExpectedMethodPolicySHA256 {
-		return fail(speculum.ReasonMethodMismatch, fmt.Errorf("%w: capsule method_policy_sha256 %q != expected %q", ErrCapsuleInvalid, manifest.MethodPolicySHA256, opts.ExpectedMethodPolicySHA256))
-	}
-	if opts.ExpectedSourceRevision != "" && manifest.SourceRevision != opts.ExpectedSourceRevision {
-		return fail(speculum.ReasonExpectedSourceMismatch, fmt.Errorf("%w: capsule source_revision %q != expected %q", ErrCapsuleInvalid, manifest.SourceRevision, opts.ExpectedSourceRevision))
-	}
-	if opts.ExpectedRecipeDigest != "" && manifest.RecipeDigest != opts.ExpectedRecipeDigest {
-		return fail(speculum.ReasonExpectedRecipeMismatch, fmt.Errorf("%w: capsule recipe_digest %q != expected %q", ErrCapsuleInvalid, manifest.RecipeDigest, opts.ExpectedRecipeDigest))
+	// Bind caller expectations via Fari 5.
+	bRes, bErr := corequorumfari.TryValidateCapsuleVerifyBindings(corequorumfari.CapsuleExpectBindIn{
+		ExpMethod: opts.ExpectedMethod, CapMethod: manifest.Method,
+		ExpMp: opts.ExpectedMethodPolicySHA256, CapMp: manifest.MethodPolicySHA256,
+		ExpSrc: opts.ExpectedSourceRevision, CapSrc: manifest.SourceRevision,
+		ExpRec: opts.ExpectedRecipeDigest, CapRec: manifest.RecipeDigest,
+	})
+	if err := capErr(bRes, bErr); err != nil {
+		return fail(speculum.ReasonCode(bRes.Code), err)
 	}
 
 	// Verify policy/method.json, policy/quorum.json, and verdict/comparison.json when present.
@@ -776,20 +770,23 @@ func VerifyWitnessReceipt(farisBytes []byte, pinnedWitness nex.Public, expectedC
 	if err := decodeStrictJSON(sf.Payload, &rec); err != nil {
 		return CapsuleWitnessRecord{}, err
 	}
-	if rec.Schema != WitnessRecordSchema {
-		return CapsuleWitnessRecord{}, fmt.Errorf("%w: unexpected witness record schema %q", ErrCapsuleInvalid, rec.Schema)
+	wRes, wErr := corequorumfari.TryValidateCapsuleWitnessReceipt(
+		rec.Schema, WitnessRecordSchema, rec.WitnessID, pinnedWitness.ID(),
+		rec.OperatorID, utf8.ValidString(rec.OperatorID), rec.HostID, utf8.ValidString(rec.HostID),
+		expectedCapsuleSHA256, rec.CapsuleSHA256,
+	)
+	if wErr != nil {
+		return CapsuleWitnessRecord{}, fmt.Errorf("%w: %v", ErrCapsuleInvalid, wErr)
 	}
-	if rec.WitnessID != pinnedWitness.ID() {
-		return CapsuleWitnessRecord{}, fmt.Errorf("%w: witness_id disagrees with pinned witness key", ErrSignatureInvalid)
-	}
-	if err := validateTextField("operator_id", rec.OperatorID, 256, false); err != nil {
-		return CapsuleWitnessRecord{}, err
-	}
-	if err := validateTextField("host_id", rec.HostID, 256, false); err != nil {
-		return CapsuleWitnessRecord{}, err
-	}
-	if expectedCapsuleSHA256 != "" && rec.CapsuleSHA256 != expectedCapsuleSHA256 {
-		return CapsuleWitnessRecord{}, fmt.Errorf("%w: witness capsule_sha256 %s != expected %s", ErrCapsuleTampered, rec.CapsuleSHA256, expectedCapsuleSHA256)
+	if !wRes.Ok {
+		switch wRes.Code {
+		case "signature_invalid":
+			return CapsuleWitnessRecord{}, fmt.Errorf("%w: %s", ErrSignatureInvalid, wRes.Message)
+		case "capsule_tampered":
+			return CapsuleWitnessRecord{}, fmt.Errorf("%w: %s", ErrCapsuleTampered, wRes.Message)
+		default:
+			return CapsuleWitnessRecord{}, fmt.Errorf("%w: %s", ErrCapsuleInvalid, wRes.Message)
+		}
 	}
 	return rec, nil
 }
@@ -860,15 +857,6 @@ func verifyCapsuleSeal(sealBytes, manifestBytes []byte, pinnedKeys []nex.Public,
 }
 
 func validateManifestAndEntries(m CapsuleManifest, entries map[string][]byte, now time.Time) (expired bool, redactedCount, encryptedCount int, err error) {
-	if m.Schema != CapsuleSchema {
-		return false, 0, 0, fmt.Errorf("%w: unexpected manifest schema %q", ErrCapsuleInvalid, m.Schema)
-	}
-	if err := validateTextField("capsule_id", m.CapsuleID, 256, false); err != nil {
-		return false, 0, 0, err
-	}
-	if m.ParentCapsuleSHA256 != "" && speculum.ValidateSHA256(m.ParentCapsuleSHA256) != nil {
-		return false, 0, 0, fmt.Errorf("%w: invalid parent_capsule_sha256", ErrCapsuleInvalid)
-	}
 	created, err := speculum.ParseTimestampUTC(m.CreatedAtUTC)
 	if err != nil {
 		return false, 0, 0, fmt.Errorf("%w: manifest created_at_utc: %v", ErrCapsuleInvalid, err)
@@ -876,38 +864,33 @@ func validateManifestAndEntries(m CapsuleManifest, entries map[string][]byte, no
 	if err := validateRetentionPolicy(m.Retention, created); err != nil {
 		return false, 0, 0, err
 	}
+	expAfter := true
 	if m.ExpiresAtUTC != "" {
 		exp, err := speculum.ParseTimestampUTC(m.ExpiresAtUTC)
 		if err != nil {
 			return false, 0, 0, fmt.Errorf("%w: manifest expires_at_utc: %v", ErrCapsuleInvalid, err)
 		}
-		if !exp.After(created) {
-			return false, 0, 0, fmt.Errorf("%w: manifest expires_at_utc must be after created_at_utc", ErrCapsuleInvalid)
-		}
-		if !now.Before(exp) {
-			expired = true
-		}
+		expAfter = exp.After(created)
+		expired = !now.Before(exp)
 	}
-	switch m.DisclosureMode {
-	case DisclosureFull, DisclosureRedacted, DisclosureEncrypted:
-	default:
-		return false, 0, 0, fmt.Errorf("%w: invalid disclosure_mode %q", ErrCapsuleInvalid, m.DisclosureMode)
+	hmRes, hmErr := corequorumfari.TryValidateCapsuleManifestHeader(corequorumfari.CapsuleManifestCheckIn{
+		Schema: m.Schema, ExpectedSchema: CapsuleSchema, CapsuleId: m.CapsuleID, CapsuleIdUtf8: m.CapsuleID != "" && len(m.CapsuleID) <= 256,
+		ParentSha256: m.ParentCapsuleSHA256, HasExpires: m.ExpiresAtUTC != "", ExpAfterCreated: expAfter,
+		DisclosureMode: string(m.DisclosureMode), SourceRevision: m.SourceRevision, SourceRevUtf8: true,
+		RecipeDigest: m.RecipeDigest, Method: string(m.Method), MethodValid: method.IsValidKind(speculum.MethodKind(m.Method)),
+		MethodPolicySha256: m.MethodPolicySHA256, QuorumPolicySha256: m.QuorumPolicySHA256, TreeSha256: m.TreeSHA256,
+		Verdict: string(m.Verdict), ReportSchema: m.ReportSchema,
+		ExpQuorumSchema: speculum.QuorumReportSchema, ExpCmpSchema: speculum.ComparisonReportSchema,
+	})
+	if err := capErr(hmRes, hmErr); err != nil {
+		return false, 0, 0, err
+	}
+	// Preserve validateTextField strict UTF-8 / whitespace / control check on CapsuleID & SourceRevision when ASCII len check passes
+	if err := validateTextField("capsule_id", m.CapsuleID, 256, false); err != nil {
+		return false, 0, 0, err
 	}
 	if err := validateTextField("source_revision", m.SourceRevision, speculum.MaxSourceRevisionBytes, false); err != nil {
 		return false, 0, 0, err
-	}
-	if speculum.ValidateSHA256(m.RecipeDigest) != nil ||
-		!method.IsValidKind(speculum.MethodKind(m.Method)) ||
-		speculum.ValidateSHA256(m.MethodPolicySHA256) != nil ||
-		speculum.ValidateSHA256(m.QuorumPolicySHA256) != nil ||
-		speculum.ValidateSHA256(m.TreeSHA256) != nil {
-		return false, 0, 0, fmt.Errorf("%w: invalid manifest digests or method", ErrCapsuleInvalid)
-	}
-	if !speculum.IsValidVerdict(speculum.Verdict(m.Verdict)) {
-		return false, 0, 0, fmt.Errorf("%w: invalid manifest verdict %q", ErrCapsuleInvalid, m.Verdict)
-	}
-	if m.ReportSchema != speculum.QuorumReportSchema && m.ReportSchema != speculum.ComparisonReportSchema {
-		return false, 0, 0, fmt.Errorf("%w: unexpected report_schema %q", ErrCapsuleInvalid, m.ReportSchema)
 	}
 
 	sortedEntries := append([]CapsuleEntry(nil), m.Entries...)
@@ -927,47 +910,23 @@ func validateManifestAndEntries(m CapsuleManifest, entries map[string][]byte, no
 			return false, 0, 0, fmt.Errorf("%w: duplicate manifest entry %q", ErrCapsuleInvalid, e.Path)
 		}
 		seen[e.Path] = struct{}{}
-		if speculum.ValidateSHA256(e.SHA256) != nil || e.Size < 0 {
-			return false, 0, 0, fmt.Errorf("%w: invalid entry digest or size for %q", ErrCapsuleInvalid, e.Path)
+		_, hasPlain := entries[e.Path]
+		er, eerr := corequorumfari.TryValidateCapsuleEntryRules(e.Path, e.SHA256, e.Size, string(e.Classification), e.Redacted, e.Encrypted, string(m.DisclosureMode), hasPlain, e.EncryptedPath, e.EncryptedSHA256)
+		if err := capErr(er, eerr); err != nil {
+			return false, 0, 0, err
 		}
-		switch e.Classification {
-		case ClassPublic, ClassRestricted, ClassRedacted:
-		default:
-			return false, 0, 0, fmt.Errorf("%w: invalid classification %q for %q", ErrCapsuleInvalid, e.Classification, e.Path)
-		}
-		if e.Redacted && e.Encrypted {
-			return false, 0, 0, fmt.Errorf("%w: entry %q cannot be both redacted and encrypted", ErrCapsuleInvalid, e.Path)
-		}
-		switch {
-		case e.Redacted:
+		zipKey := e.Path
+		if e.Redacted {
 			redactedCount++
-			if m.DisclosureMode == DisclosureFull {
-				return false, 0, 0, fmt.Errorf("%w: redacted entry disallowed in full disclosure_mode", ErrCapsuleInvalid)
-			}
-			if _, exists := entries[e.Path]; exists {
-				return false, 0, 0, fmt.Errorf("%w: redacted plaintext %q must be absent from zip", ErrCapsuleTampered, e.Path)
-			}
-		case e.Encrypted:
+			continue
+		} else if e.Encrypted {
 			encryptedCount++
-			if m.DisclosureMode == DisclosureFull {
-				return false, 0, 0, fmt.Errorf("%w: encrypted entry disallowed in full disclosure_mode", ErrCapsuleInvalid)
-			}
-			if _, exists := entries[e.Path]; exists {
-				return false, 0, 0, fmt.Errorf("%w: plaintext %q must be absent when encrypted", ErrCapsuleTampered, e.Path)
-			}
-			if e.EncryptedPath != e.Path+".farix" || speculum.ValidateSHA256(e.EncryptedSHA256) != nil {
-				return false, 0, 0, fmt.Errorf("%w: invalid encrypted metadata for %q", ErrCapsuleInvalid, e.Path)
-			}
-			if _, dup := expectedZip[e.EncryptedPath]; dup {
-				return false, 0, 0, fmt.Errorf("%w: duplicate zip path %q", ErrCapsuleInvalid, e.EncryptedPath)
-			}
-			expectedZip[e.EncryptedPath] = e
-		default:
-			if _, dup := expectedZip[e.Path]; dup {
-				return false, 0, 0, fmt.Errorf("%w: duplicate zip path %q", ErrCapsuleInvalid, e.Path)
-			}
-			expectedZip[e.Path] = e
+			zipKey = e.EncryptedPath
 		}
+		if _, dup := expectedZip[zipKey]; dup {
+			return false, 0, 0, fmt.Errorf("%w: duplicate zip path %q", ErrCapsuleInvalid, zipKey)
+		}
+		expectedZip[zipKey] = e
 	}
 
 	if ComputeTreeSHA256(sortedEntries) != m.TreeSHA256 {
@@ -1034,14 +993,9 @@ func validateManifestAndEntries(m CapsuleManifest, entries map[string][]byte, no
 			if !ok {
 				return false, 0, 0, fmt.Errorf("%w: missing redaction record for %q", ErrCapsuleInvalid, e.Path)
 			}
-			if re.CommitmentSHA256 != e.SHA256 || re.OriginalSize != e.Size {
-				return false, 0, 0, fmt.Errorf("%w: redaction commitment mismatch for %q", ErrCapsuleTampered, e.Path)
-			}
-			if e.Redacted && re.Mode != "redacted" {
-				return false, 0, 0, fmt.Errorf("%w: redaction mode mismatch for %q", ErrCapsuleInvalid, e.Path)
-			}
-			if e.Encrypted && (re.Mode != "encrypted" || re.EncryptedPath != e.EncryptedPath || re.EncryptedSHA256 != e.EncryptedSHA256) {
-				return false, 0, 0, fmt.Errorf("%w: encrypted redaction metadata mismatch for %q", ErrCapsuleTampered, e.Path)
+			rr, rerr := corequorumfari.TryValidateRedactionRecordMeta(e.Path, e.SHA256, e.Size, e.Redacted, e.Encrypted, e.EncryptedPath, e.EncryptedSHA256, re.CommitmentSHA256, re.OriginalSize, re.Mode, re.EncryptedPath, re.EncryptedSHA256)
+			if err := capErr(rr, rerr); err != nil {
+				return false, 0, 0, err
 			}
 		}
 	}

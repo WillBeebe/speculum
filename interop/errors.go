@@ -11,10 +11,10 @@ import (
 	"io"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/WillBeebe/speculum"
+	interopfari "github.com/WillBeebe/speculum/internal/fari5wave4/interop"
 )
 
 const (
@@ -188,26 +188,72 @@ func walkJSONValue(dec *json.Decoder) error {
 	return nil
 }
 
+func fromInteropErr(kind, msg string) error {
+	switch kind {
+	case "missing":
+		return wrapMissing("%s", msg)
+	case "unsupported":
+		return wrapUnsupported("%s", msg)
+	case "digest_mismatch":
+		return wrapDigestMismatch("%s", msg)
+	case "malformed_json":
+		return wrapMalformedJSON("%s", msg)
+	case "signature_invalid":
+		return wrapSignatureInvalid("%s", msg)
+	default:
+		return wrapInvalid("%s", msg)
+	}
+}
+
+func checkInteropResult(ctx string, res interopfari.InteropErr, err error) error {
+	if err != nil {
+		return wrapInvalid("%s: %v", ctx, err)
+	}
+	if !res.Ok {
+		return fromInteropErr(res.Kind, res.Message)
+	}
+	return nil
+}
+
+func checkKVResult(ctx string, r interopfari.KVParseResult, err error) (interopfari.KVParseResult, error) {
+	return r, checkInteropResult(ctx, interopfari.InteropErr{Ok: r.Ok, Kind: r.Kind, Message: r.Message}, err)
+}
+
+func mapToFariKV(m map[string]string) ([]interopfari.KVItem, bool) {
+	if len(m) == 0 {
+		return nil, true
+	}
+	keys := sortedMapKeys(m)
+	out := make([]interopfari.KVItem, len(keys))
+	ok := true
+	for i, k := range keys {
+		v := m[k]
+		if !utf8.ValidString(k) || !utf8.ValidString(v) {
+			ok = false
+		}
+		out[i] = interopfari.KVItem{Key: k, Value: v}
+	}
+	return out, ok
+}
+
+func fariKVToMap(items []interopfari.KVItem) map[string]string {
+	if len(items) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(items))
+	for _, it := range items {
+		m[it.Key] = it.Value
+	}
+	return m
+}
+
 func validateCleanText(name, val string, maxLen int, allowEmpty bool) error {
-	if val == "" {
-		if allowEmpty {
-			return nil
-		}
-		return wrapMissing("%s must not be empty", name)
+	res, err := interopfari.TryValidateCleanText(name, val, uint64(maxLen), allowEmpty, utf8.ValidString(val))
+	if err != nil {
+		return wrapInvalid("%s: %v", name, err)
 	}
-	if !utf8.ValidString(val) {
-		return wrapInvalid("%s is not valid UTF-8", name)
-	}
-	if len(val) > maxLen {
-		return wrapInvalid("%s exceeds %d bytes", name, maxLen)
-	}
-	if strings.TrimSpace(val) != val {
-		return wrapInvalid("%s must not have leading or trailing whitespace", name)
-	}
-	for _, r := range val {
-		if r == 0 || unicode.IsControl(r) {
-			return wrapInvalid("%s contains disallowed control characters", name)
-		}
+	if !res.Ok {
+		return fromInteropErr(res.Kind, res.Message)
 	}
 	return nil
 }
@@ -229,17 +275,12 @@ func validateRFC3339(name, val string, allowEmpty bool) error {
 }
 
 func validateLowerHex(name, val string, wantLen int) error {
-	if val == "" {
-		return wrapMissing("%s digest is empty", name)
+	res, err := interopfari.TryValidateLowerHex(name, val, uint64(wantLen))
+	if err != nil {
+		return wrapInvalid("%s: %v", name, err)
 	}
-	if len(val) != wantLen {
-		return wrapInvalid("%s must be %d lowercase hex characters, got %d", name, wantLen, len(val))
-	}
-	for i := 0; i < len(val); i++ {
-		c := val[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return wrapInvalid("%s must contain only lowercase hex characters", name)
-		}
+	if !res.Ok {
+		return fromInteropErr(res.Kind, res.Message)
 	}
 	return nil
 }
@@ -247,62 +288,22 @@ func validateLowerHex(name, val string, wantLen int) error {
 // normalizeHexDigest validates a hex digest for a known hash algorithm and
 // returns its canonical lowercase hex representation.
 func normalizeHexDigest(alg, val string) (string, string, error) {
-	normAlg := normalizeAlgName(alg)
-	if normAlg == "" {
-		return "", "", wrapInvalid("digest algorithm must not be empty")
+	res, err := interopfari.TryNormalizeHexDigest(alg, val)
+	if err != nil {
+		return "", "", wrapInvalid("digest: %v", err)
 	}
-	wantLen, known := expectedHexLenForAlg(normAlg)
-	if known {
-		if len(val) != wantLen {
-			return "", "", wrapInvalid("%s digest must be %d hex chars, got %d", normAlg, wantLen, len(val))
-		}
-	} else if len(val) == 0 || len(val)%2 != 0 {
-		return "", "", wrapInvalid("%s digest has invalid hex length %d", normAlg, len(val))
+	if !res.Ok {
+		return "", "", fromInteropErr(res.Kind, res.Message)
 	}
-	lower := strings.ToLower(val)
-	if _, err := hex.DecodeString(lower); err != nil {
-		return "", "", wrapInvalid("%s digest is not valid hex: %v", normAlg, err)
-	}
-	return normAlg, lower, nil
+	return res.Alg, res.HexVal, nil
 }
 
 func normalizeAlgName(alg string) string {
-	s := strings.ToLower(strings.TrimSpace(alg))
-	switch s {
-	case "sha256", "sha-256", "sha2_256":
-		return "sha256"
-	case "sha384", "sha-384", "sha2_384":
-		return "sha384"
-	case "sha512", "sha-512", "sha2_512":
-		return "sha512"
-	case "sha1", "sha-1":
-		return "sha1"
-	case "md5":
-		return "md5"
-	case "gitcommit", "git_commit":
-		return "gitCommit"
-	default:
-		return s
+	s, err := interopfari.TryNormalizeAlgName(alg)
+	if err != nil {
+		return strings.ToLower(strings.TrimSpace(alg))
 	}
-}
-
-func expectedHexLenForAlg(normAlg string) (int, bool) {
-	switch normAlg {
-	case "sha256":
-		return 64, true
-	case "sha384":
-		return 96, true
-	case "sha512":
-		return 128, true
-	case "sha1":
-		return 40, true
-	case "md5":
-		return 32, true
-	case "gitCommit":
-		return 40, true
-	default:
-		return 0, false
-	}
+	return s
 }
 
 func decodeBase64Strict(name, encoded string) ([]byte, error) {
@@ -336,55 +337,28 @@ func FormatDigestRef(alg, hexDigest string) (string, error) {
 // ParseDigestRef parses a strict lowercase "<alg>:<hex>" digest reference and
 // returns the normalized algorithm, lowercase hex string, and decoded bytes.
 func ParseDigestRef(ref string) (alg string, hexDigest string, raw []byte, err error) {
-	if err := validateCleanText("digest_ref", ref, MaxNameBytes, false); err != nil {
-		return "", "", nil, err
+	res, ferr := interopfari.TryParseDigestRef(ref, utf8.ValidString(ref))
+	if ferr != nil {
+		return "", "", nil, wrapInvalid("digest_ref: %v", ferr)
 	}
-	parts := strings.Split(ref, ":")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", nil, wrapInvalid("digest_ref %q must have format <alg>:<hex>", ref)
+	if !res.Ok {
+		return "", "", nil, fromInteropErr(res.Kind, res.Message)
 	}
-	normAlg := normalizeAlgName(parts[0])
-	wantLen, known := expectedHexLenForAlg(normAlg)
-	if !known {
-		return "", "", nil, wrapUnsupported("unsupported digest algorithm %q", parts[0])
-	}
-	if err := validateLowerHex("digest_ref", parts[1], wantLen); err != nil {
-		return "", "", nil, err
-	}
-	rawBytes, err := hex.DecodeString(parts[1])
+	rawBytes, err := hex.DecodeString(res.HexVal)
 	if err != nil {
 		return "", "", nil, wrapInvalid("digest_ref invalid hex: %v", err)
 	}
-	return normAlg, parts[1], rawBytes, nil
+	return res.Alg, res.HexVal, rawBytes, nil
 }
 
 func validateDigestMap(name string, digests map[string]string, requireSHA256 bool) error {
-	if len(digests) == 0 {
-		return wrapMissing("%s digest map must not be empty", name)
+	items, utf8OK := mapToFariKV(digests)
+	res, err := interopfari.TryValidateDigestMap(name, items, requireSHA256, utf8OK)
+	if err != nil {
+		return wrapInvalid("%s: %v", name, err)
 	}
-	seenSHA256 := false
-	for k, v := range digests {
-		if err := validateCleanText(name+".digest.alg", k, 64, false); err != nil {
-			return err
-		}
-		normAlg := normalizeAlgName(k)
-		if normAlg == "sha256" {
-			if err := speculum.ValidateSHA256(v); err != nil {
-				return wrapInvalid("%s sha256 digest: %v", name, err)
-			}
-			seenSHA256 = true
-			continue
-		}
-		if wantLen, known := expectedHexLenForAlg(normAlg); known {
-			if err := validateLowerHex(name+".digest."+normAlg, v, wantLen); err != nil {
-				return err
-			}
-		} else if err := validateCleanText(name+".digest."+k, v, 512, false); err != nil {
-			return err
-		}
-	}
-	if requireSHA256 && !seenSHA256 {
-		return wrapMissing("%s must include a sha256 digest", name)
+	if !res.Ok {
+		return fromInteropErr(res.Kind, res.Message)
 	}
 	return nil
 }

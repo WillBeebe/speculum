@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
+
+	interopfari "github.com/WillBeebe/speculum/internal/fari5wave4/interop"
 )
 
 const (
@@ -142,11 +145,16 @@ func ExportCycloneDX(specVersion string, input ProvenanceInput, extraPkgs ...Can
 
 	components := make([]CycloneDXComponent, 0, len(extraPkgs))
 	dependsOn := make([]string, 0, len(extraPkgs))
-	sortedExtra := sortCanonicalPackages(extraPkgs)
-	for i, ep := range sortedExtra {
+	for i, ep := range extraPkgs {
 		if err := validateSBOMPackageEntry(fmt.Sprintf("extra_pkg[%d]", i), ep); err != nil {
 			return CycloneDXBOM{}, err
 		}
+	}
+	sortedExtra, err := sortCanonicalPackages(extraPkgs)
+	if err != nil {
+		return CycloneDXBOM{}, err
+	}
+	for _, ep := range sortedExtra {
 		compType := "library"
 		if ep.Kind == "application" || ep.Kind == "file" || ep.Kind == "container" {
 			compType = ep.Kind
@@ -218,82 +226,94 @@ func ParseCycloneDX(raw []byte) (CanonicalSBOM, error) {
 	if err := decodeStrictJSON(raw, &bom, true); err != nil {
 		return CanonicalSBOM{}, err
 	}
-	if bom.BOMFormat != CycloneDXBOMFormat {
-		return CanonicalSBOM{}, wrapUnsupported("bomFormat must be %q, got %q", CycloneDXBOMFormat, bom.BOMFormat)
-	}
-	var format SBOMFormat
-	switch bom.SpecVersion {
-	case CycloneDXSpecVersion15:
-		format = SBOMFormatCycloneDX15
-	case CycloneDXSpecVersion16:
-		format = SBOMFormatCycloneDX16
-	default:
-		return CanonicalSBOM{}, wrapUnsupported("CycloneDX specVersion must be 1.5 or 1.6, got %q", bom.SpecVersion)
-	}
-	if bom.SerialNumber != "" {
-		if err := validateUUIDURN("cyclonedx.serialNumber", bom.SerialNumber); err != nil {
-			return CanonicalSBOM{}, err
-		}
-	}
-	if bom.Version < 0 {
-		return CanonicalSBOM{}, wrapInvalid("cyclonedx.version must be >= 0")
-	}
-
-	var createdAt string
-	var docName string
-	props := make(map[string]string)
-	seenRefs := make(map[string]struct{})
-	pkgs := make([]CanonicalPackage, 0, 1+len(bom.Components))
-
-	if err := collectCycloneDXProps("bom.properties", bom.Properties, props); err != nil {
+	uok := utf8.ValidString(bom.BOMFormat) && utf8.ValidString(bom.SpecVersion) && utf8.ValidString(bom.SerialNumber)
+	hdr, ferr := interopfari.TryValidateCdxHeader(bom.BOMFormat, bom.SpecVersion, bom.SerialNumber, int64(bom.Version), uok)
+	if err := checkInteropResult("cyclonedx", interopfari.InteropErr{Ok: hdr.Ok, Kind: hdr.Kind, Message: hdr.Message}, ferr); err != nil {
 		return CanonicalSBOM{}, err
+	}
+	props := make(map[string]string)
+	var createdAt, metaName string
+	if err := mergeCDXProps(props, bom.Properties); err != nil {
+		return CanonicalSBOM{}, err
+	}
+	var pkgs []CanonicalPackage
+	seenRefs := make(map[string]bool)
+	var walk func(c CycloneDXComponent, isPrimary bool) error
+	walk = func(c CycloneDXComponent, isPrimary bool) error {
+		if len(pkgs) >= MaxSBOMElements {
+			return wrapInvalid("CycloneDX component count exceeds %d", MaxSBOMElements)
+		}
+		var sup string
+		if c.Supplier != nil {
+			sup = c.Supplier.Name
+		}
+		cu := utf8.ValidString(c.Type) && utf8.ValidString(c.BOMRef) && utf8.ValidString(c.Group) && utf8.ValidString(c.Name) && utf8.ValidString(c.Version) && utf8.ValidString(c.PURL) && utf8.ValidString(sup)
+		cr, cerr := interopfari.TryValidateCdxComponent(c.Type, c.BOMRef, c.Group, c.Name, c.Version, c.PURL, sup, cu)
+		if err := checkInteropResult("cyclonedx", interopfari.InteropErr{Ok: cr.Ok, Kind: cr.Kind, Message: cr.Message}, cerr); err != nil {
+			return err
+		}
+		if c.BOMRef != "" {
+			if seenRefs[c.BOMRef] {
+				return fromInteropErr("invalid", "duplicate CycloneDX bom-ref "+c.BOMRef)
+			}
+			seenRefs[c.BOMRef] = true
+		}
+		if err := mergeCDXProps(props, c.Properties); err != nil {
+			return err
+		}
+		kv := make([]interopfari.KVItem, len(c.Hashes))
+		for i, h := range c.Hashes {
+			kv[i] = interopfari.KVItem{Key: h.Alg, Value: h.Content}
+		}
+		digs, shaHex, err := parseDigestsKV(kv)
+		if err != nil {
+			return err
+		}
+		pkgs = append(pkgs, CanonicalPackage{
+			ID: c.BOMRef, Name: cr.FullName, Version: c.Version, Kind: c.Type,
+			PURL: c.PURL, SHA256: shaHex, Digests: digs, Supplier: sup, IsPrimary: isPrimary,
+		})
+		for _, ch := range c.Components {
+			if err := walk(ch, false); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if bom.Metadata != nil {
 		if err := validateRFC3339("cyclonedx.metadata.timestamp", bom.Metadata.Timestamp, true); err != nil {
 			return CanonicalSBOM{}, err
 		}
 		createdAt = bom.Metadata.Timestamp
-		if err := collectCycloneDXProps("metadata.properties", bom.Metadata.Properties, props); err != nil {
+		if err := mergeCDXProps(props, bom.Metadata.Properties); err != nil {
 			return CanonicalSBOM{}, err
 		}
 		if bom.Metadata.Component != nil {
-			docName = bom.Metadata.Component.Name
-			if err := flattenCycloneDXComponent("metadata.component", *bom.Metadata.Component, true, seenRefs, &pkgs, props); err != nil {
+			metaName = bom.Metadata.Component.Name
+			if err := walk(*bom.Metadata.Component, true); err != nil {
 				return CanonicalSBOM{}, err
 			}
 		}
 	}
-	for i, c := range bom.Components {
-		if err := flattenCycloneDXComponent(fmt.Sprintf("components[%d]", i), c, false, seenRefs, &pkgs, props); err != nil {
+	for _, c := range bom.Components {
+		if err := walk(c, false); err != nil {
 			return CanonicalSBOM{}, err
 		}
 	}
 	if len(pkgs) == 0 {
 		return CanonicalSBOM{}, wrapMissing("CycloneDX BOM must contain metadata.component or components")
 	}
-	if len(pkgs) > MaxSBOMElements {
-		return CanonicalSBOM{}, wrapInvalid("CycloneDX component count exceeds %d", MaxSBOMElements)
-	}
+	docName := metaName
 	if docName == "" {
 		docName = pkgs[0].Name
 	}
-	if len(props) == 0 {
-		props = nil
-	}
-
 	docID := bom.SerialNumber
 	if docID == "" {
 		docID = docName
 	}
-
 	out := CanonicalSBOM{
-		Format:       format,
-		SpecVersion:  bom.SpecVersion,
-		DocumentID:   docID,
-		Name:         docName,
-		CreatedAtUTC: createdAt,
-		Packages:     pkgs,
-		Properties:   props,
+		Format: SBOMFormat(hdr.Format), SpecVersion: bom.SpecVersion, DocumentID: docID,
+		Name: docName, CreatedAtUTC: createdAt, Packages: pkgs, Properties: props,
 	}
 	if err := finalizeCanonicalSBOM(&out, raw); err != nil {
 		return CanonicalSBOM{}, err
@@ -301,159 +321,35 @@ func ParseCycloneDX(raw []byte) (CanonicalSBOM, error) {
 	return out, nil
 }
 
-func flattenCycloneDXComponent(label string, c CycloneDXComponent, isPrimary bool, seenRefs map[string]struct{}, pkgs *[]CanonicalPackage, props map[string]string) error {
-	if len(*pkgs) >= MaxSBOMElements {
-		return wrapInvalid("CycloneDX component count exceeds %d", MaxSBOMElements)
-	}
-	if !isValidCycloneDXComponentType(c.Type) {
-		return wrapInvalid("%s has invalid CycloneDX component type %q", label, c.Type)
-	}
-	if err := validateCleanText(label+".name", c.Name, MaxNameBytes, false); err != nil {
-		return err
-	}
-	if err := validateCleanText(label+".version", c.Version, MaxNameBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText(label+".purl", c.PURL, MaxPropertyValueBytes, true); err != nil {
-		return err
-	}
-	if c.BOMRef != "" {
-		if err := validateCleanText(label+".bom-ref", c.BOMRef, MaxNameBytes, false); err != nil {
-			return err
+func mergeCDXProps(props map[string]string, items []CycloneDXProperty) error {
+	localSpec := make(map[string]bool)
+	for _, p := range items {
+		res, err := interopfari.TryValidateCdxProperty(p.Name, p.Value, utf8.ValidString(p.Name) && utf8.ValidString(p.Value))
+		if err != nil {
+			return wrapInvalid("cyclonedx: %v", err)
 		}
-		if _, dup := seenRefs[c.BOMRef]; dup {
-			return wrapInvalid("duplicate CycloneDX bom-ref %q", c.BOMRef)
-		}
-		seenRefs[c.BOMRef] = struct{}{}
-	}
-	if err := collectCycloneDXProps(label+".properties", c.Properties, props); err != nil {
-		return err
-	}
-
-	var digests map[string]string
-	if len(c.Hashes) > 0 {
-		digests = make(map[string]string, len(c.Hashes))
-		for i, h := range c.Hashes {
-			normAlg, normHex, err := normalizeDigestEntry(fmt.Sprintf("%s.hashes[%d]", label, i), h.Alg, h.Content)
-			if err != nil {
-				return err
-			}
-			if prev, dup := digests[normAlg]; dup && prev != normHex {
-				return wrapInvalid("%s has conflicting %s hashes", label, normAlg)
-			}
-			digests[normAlg] = normHex
-		}
-	}
-
-	var supplier string
-	if c.Supplier != nil {
-		if err := validateCleanText(label+".supplier.name", c.Supplier.Name, MaxNameBytes, true); err != nil {
-			return err
-		}
-		supplier = c.Supplier.Name
-	}
-
-	fullName := c.Name
-	if c.Group != "" {
-		if err := validateCleanText(label+".group", c.Group, MaxNameBytes, false); err != nil {
-			return err
-		}
-		fullName = c.Group + "/" + c.Name
-	}
-
-	*pkgs = append(*pkgs, CanonicalPackage{
-		ID:        c.BOMRef,
-		Name:      fullName,
-		Version:   c.Version,
-		Kind:      c.Type,
-		PURL:      c.PURL,
-		SHA256:    digests["sha256"],
-		Digests:   digests,
-		Supplier:  supplier,
-		IsPrimary: isPrimary,
-	})
-
-	for i, child := range c.Components {
-		if err := flattenCycloneDXComponent(fmt.Sprintf("%s.components[%d]", label, i), child, false, seenRefs, pkgs, props); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func collectCycloneDXProps(label string, items []CycloneDXProperty, dst map[string]string) error {
-	seenLocal := make(map[string]struct{})
-	for i, p := range items {
-		if err := validateCleanText(fmt.Sprintf("%s[%d].name", label, i), p.Name, MaxNameBytes, false); err != nil {
-			return err
-		}
-		if err := validateCleanText(fmt.Sprintf("%s[%d].value", label, i), p.Value, MaxPropertyValueBytes, true); err != nil {
-			return err
+		if !res.Ok {
+			return fromInteropErr(res.Kind, res.Message)
 		}
 		if strings.HasPrefix(p.Name, "speculum:") {
-			if _, dup := seenLocal[p.Name]; dup {
-				return wrapInvalid("%s has duplicate speculum property %q", label, p.Name)
+			if localSpec[p.Name] {
+				return fromInteropErr("invalid", "duplicate speculum property "+p.Name)
 			}
-			seenLocal[p.Name] = struct{}{}
-			if err := setUniqueSpeculumProp(dst, p.Name, p.Value); err != nil {
+			localSpec[p.Name] = true
+			if err := recordSpeculumProp(props, p.Name, p.Value); err != nil {
 				return err
 			}
-		} else if _, exists := dst[p.Name]; !exists {
-			dst[p.Name] = p.Value
-		}
-	}
-	return nil
-}
-
-func isValidCycloneDXComponentType(t string) bool {
-	switch t {
-	case "application", "framework", "library", "container", "platform",
-		"operating-system", "device", "device-driver", "firmware", "file",
-		"machine-learning-model", "data", "cryptographic-asset":
-		return true
-	default:
-		return false
-	}
-}
-
-func validateUUIDURN(label, s string) error {
-	if err := validateCleanText(label, s, 64, false); err != nil {
-		return err
-	}
-	const prefix = "urn:uuid:"
-	if !strings.HasPrefix(s, prefix) {
-		return wrapInvalid("%s %q must start with \"urn:uuid:\"", label, s)
-	}
-	u := strings.TrimPrefix(s, prefix)
-	// Standard 8-4-4-4-12 UUID format (36 chars).
-	if len(u) != 36 || u[8] != '-' || u[13] != '-' || u[18] != '-' || u[23] != '-' {
-		return wrapInvalid("%s %q is not a valid UUID", label, s)
-	}
-	for i := 0; i < len(u); i++ {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			continue
-		}
-		c := u[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return wrapInvalid("%s %q contains non-hex UUID character", label, s)
+		} else if _, exists := props[p.Name]; !exists {
+			props[p.Name] = p.Value
 		}
 	}
 	return nil
 }
 
 func cdxAlgName(normAlg string) string {
-	switch normAlg {
-	case "sha256":
-		return "SHA-256"
-	case "sha384":
-		return "SHA-384"
-	case "sha512":
-		return "SHA-512"
-	case "sha1":
-		return "SHA-1"
-	case "md5":
-		return "MD5"
-	default:
+	s, err := interopfari.TryCdxAlgName(normAlg)
+	if err != nil {
 		return strings.ToUpper(normAlg)
 	}
+	return s
 }

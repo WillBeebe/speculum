@@ -10,12 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"path"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	methodfari "github.com/WillBeebe/speculum/internal/fari5wave4/method"
 )
 
 const (
@@ -85,12 +85,8 @@ func AllKinds() []Kind {
 
 // IsValidKind reports whether k is one of the 7 supported verification modes.
 func IsValidKind(k Kind) bool {
-	switch k {
-	case KindByte, KindStructural, KindBehavioral, KindNumerical, KindStatistical, KindEnvironment, KindProvenance:
-		return true
-	default:
-		return false
-	}
+	ok, err := methodfari.TryIsValidKind(string(k))
+	return err == nil && ok
 }
 
 // StructuralRule configures MethodStructural canonicalization.
@@ -211,197 +207,77 @@ func DefaultBytePolicy() Policy {
 // Canonical validates p and returns a deterministically normalized deep copy
 // suitable for canonical JSON marshaling and SHA-256 hashing.
 func (p Policy) Canonical() (Policy, error) {
-	out := Policy{
-		Schema: p.Schema,
-		Method: p.Method,
+	in := methodfari.PolicyIn{Schema: p.Schema, Method: string(p.Method)}
+	utf8OK := utf8.ValidString(p.Schema) && utf8.ValidString(string(p.Method))
+	if p.Structural != nil {
+		in.HasStructural, in.StructuralCanon, in.StructuralDrift = true, p.Structural.Canonicalizer, p.Structural.AllowedDriftFields
+		utf8OK = utf8OK && utf8.ValidString(p.Structural.Canonicalizer) && sliceUTF8Valid(p.Structural.AllowedDriftFields)
 	}
-	if out.Schema == "" {
-		out.Schema = PolicySchema
+	if p.Behavioral != nil {
+		in.HasBehavioral, in.BehInputSha, in.BehTraceSchema, in.BehReqExit = true, p.Behavioral.InputVectorSHA256, p.Behavioral.ExpectedTraceSchema, p.Behavioral.RequireExactExitCode
+		utf8OK = utf8OK && utf8.ValidString(p.Behavioral.InputVectorSHA256) && utf8.ValidString(p.Behavioral.ExpectedTraceSchema)
 	}
-	if out.Schema != PolicySchema {
-		return Policy{}, fmt.Errorf("%w: unexpected schema %q", ErrInvalidPolicy, out.Schema)
+	if p.Numerical != nil {
+		in.HasNumerical, in.NumMaxAbs, in.NumMaxRel, in.NumUlp, in.NumNanPolicy = true, p.Numerical.MaxAbsError, p.Numerical.MaxRelError, p.Numerical.ULPTolerance, p.Numerical.NaNInfPolicy
+		utf8OK = utf8OK && utf8.ValidString(p.Numerical.NaNInfPolicy)
 	}
-	if !IsValidKind(out.Method) {
-		return Policy{}, fmt.Errorf("%w: unsupported method %q", ErrInvalidPolicy, out.Method)
+	if p.Statistical != nil {
+		in.HasStatistical, in.StatMinSamples, in.StatMetric, in.StatAlpha, in.StatMaxDelta, in.StatMargin = true, int64(p.Statistical.MinSamples), p.Statistical.Metric, p.Statistical.Alpha, p.Statistical.MaxDelta, p.Statistical.IndeterminateMargin
+		utf8OK = utf8OK && utf8.ValidString(p.Statistical.Metric)
 	}
-
-	// Fail closed if any rule belonging to a different method is populated.
-	if out.Method != KindStructural && p.Structural != nil {
-		return Policy{}, fmt.Errorf("%w: structural rule not allowed for method %q", ErrInvalidPolicy, out.Method)
+	if p.Environment != nil {
+		e := p.Environment
+		in.HasEnvironment, in.EnvGoos, in.EnvGoarch, in.EnvCompiler, in.EnvToolchain, in.EnvSysroot, in.EnvAllowed = true, e.GOOS, e.GOARCH, e.CompilerDigest, e.ToolchainDigest, e.SysrootDigest, e.AllowedEnvVars
+		utf8OK = utf8OK && utf8.ValidString(e.GOOS) && utf8.ValidString(e.GOARCH) && utf8.ValidString(e.CompilerDigest) && utf8.ValidString(e.ToolchainDigest) && utf8.ValidString(e.SysrootDigest) && sliceUTF8Valid(e.AllowedEnvVars)
 	}
-	if out.Method != KindBehavioral && p.Behavioral != nil {
-		return Policy{}, fmt.Errorf("%w: behavioral rule not allowed for method %q", ErrInvalidPolicy, out.Method)
+	if p.Provenance != nil {
+		in.HasProvenance, in.ProvSlsa, in.ProvIntoto, in.ProvSbom, in.ProvBuilders = true, p.Provenance.RequireSLSA, p.Provenance.RequireInToto, p.Provenance.RequireSBOM, p.Provenance.AllowedBuilderIDs
+		utf8OK = utf8OK && sliceUTF8Valid(p.Provenance.AllowedBuilderIDs)
 	}
-	if out.Method != KindNumerical && p.Numerical != nil {
-		return Policy{}, fmt.Errorf("%w: numerical rule not allowed for method %q", ErrInvalidPolicy, out.Method)
+	res, err := methodfari.TryCanonicalizePolicy(in, utf8OK)
+	if err != nil {
+		return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
 	}
-	if out.Method != KindStatistical && p.Statistical != nil {
-		return Policy{}, fmt.Errorf("%w: statistical rule not allowed for method %q", ErrInvalidPolicy, out.Method)
+	if !res.Ok {
+		if res.UnsupportedCanon {
+			return Policy{}, fmt.Errorf("%w: %w: %s", ErrInvalidPolicy, ErrUnsupportedCanonicalizer, res.Message)
+		}
+		return Policy{}, fmt.Errorf("%w: %s", ErrInvalidPolicy, res.Message)
 	}
-	if out.Method != KindEnvironment && p.Environment != nil {
-		return Policy{}, fmt.Errorf("%w: environment rule not allowed for method %q", ErrInvalidPolicy, out.Method)
+	out := Policy{Schema: res.Schema, Method: p.Method}
+	sorted := res.SortedList
+	if len(sorted) == 0 {
+		sorted = nil
 	}
-	if out.Method != KindProvenance && p.Provenance != nil {
-		return Policy{}, fmt.Errorf("%w: provenance rule not allowed for method %q", ErrInvalidPolicy, out.Method)
-	}
-
-	switch out.Method {
-	case KindByte:
-		return out, nil
-
+	switch p.Method {
 	case KindStructural:
-		if p.Structural == nil {
-			return Policy{}, fmt.Errorf("%w: structural policy requires structural rule", ErrInvalidPolicy)
-		}
-		switch p.Structural.Canonicalizer {
-		case CanonicalizerJSON, CanonicalizerArchiveManifest, CanonicalizerELFSections:
-		default:
-			return Policy{}, fmt.Errorf("%w: %w: %q", ErrInvalidPolicy, ErrUnsupportedCanonicalizer, p.Structural.Canonicalizer)
-		}
-		fields, err := canonicalStringList("allowed_drift_fields", p.Structural.AllowedDriftFields)
-		if err != nil {
-			return Policy{}, err
-		}
-		out.Structural = &StructuralRule{
-			AllowedDriftFields: fields,
-			Canonicalizer:      p.Structural.Canonicalizer,
-		}
-
+		out.Structural = &StructuralRule{AllowedDriftFields: sorted, Canonicalizer: p.Structural.Canonicalizer}
 	case KindBehavioral:
-		if p.Behavioral == nil {
-			return Policy{}, fmt.Errorf("%w: behavioral policy requires behavioral rule", ErrInvalidPolicy)
-		}
-		if p.Behavioral.InputVectorSHA256 != "" {
-			if err := validateSHA256("input_vector_sha256", p.Behavioral.InputVectorSHA256); err != nil {
-				return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-			}
-		}
-		if p.Behavioral.ExpectedTraceSchema != "" {
-			if err := validateCleanText("expected_trace_schema", p.Behavioral.ExpectedTraceSchema, 256); err != nil {
-				return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-			}
-		}
 		cp := *p.Behavioral
 		out.Behavioral = &cp
-
 	case KindNumerical:
-		if p.Numerical == nil {
-			return Policy{}, fmt.Errorf("%w: numerical policy requires numerical tolerance", ErrInvalidPolicy)
-		}
-		if math.IsNaN(p.Numerical.MaxAbsError) || math.IsInf(p.Numerical.MaxAbsError, 0) || p.Numerical.MaxAbsError < 0 {
-			return Policy{}, fmt.Errorf("%w: max_abs_error must be finite and >= 0", ErrInvalidPolicy)
-		}
-		if math.IsNaN(p.Numerical.MaxRelError) || math.IsInf(p.Numerical.MaxRelError, 0) || p.Numerical.MaxRelError < 0 {
-			return Policy{}, fmt.Errorf("%w: max_rel_error must be finite and >= 0", ErrInvalidPolicy)
-		}
-		nanPolicy := p.Numerical.NaNInfPolicy
-		if nanPolicy == "" {
-			nanPolicy = NaNInfReject
-		}
-		if nanPolicy != NaNInfReject && nanPolicy != NaNInfExactPosition {
-			return Policy{}, fmt.Errorf("%w: unsupported nan_inf_policy %q", ErrInvalidPolicy, nanPolicy)
-		}
-		out.Numerical = &NumericalTolerance{
-			MaxAbsError:  normalizeZeroFloat(p.Numerical.MaxAbsError),
-			MaxRelError:  normalizeZeroFloat(p.Numerical.MaxRelError),
-			ULPTolerance: p.Numerical.ULPTolerance,
-			NaNInfPolicy: nanPolicy,
-		}
-
+		out.Numerical = &NumericalTolerance{MaxAbsError: res.NormMaxAbs, MaxRelError: res.NormMaxRel, ULPTolerance: p.Numerical.ULPTolerance, NaNInfPolicy: res.NanPolicy}
 	case KindStatistical:
-		if p.Statistical == nil {
-			return Policy{}, fmt.Errorf("%w: statistical policy requires statistical tolerance", ErrInvalidPolicy)
-		}
-		if p.Statistical.MinSamples < 1 {
-			return Policy{}, fmt.Errorf("%w: min_samples must be >= 1", ErrInvalidPolicy)
-		}
-		switch p.Statistical.Metric {
-		case StatMetricMeanCI, StatMetricKSStat, StatMetricWasserstein, StatMetricPassRateDelta:
-		default:
-			return Policy{}, fmt.Errorf("%w: unsupported statistical metric %q", ErrInvalidPolicy, p.Statistical.Metric)
-		}
-		if math.IsNaN(p.Statistical.Alpha) || math.IsInf(p.Statistical.Alpha, 0) || p.Statistical.Alpha <= 0 || p.Statistical.Alpha >= 1 {
-			return Policy{}, fmt.Errorf("%w: alpha must be in (0, 1)", ErrInvalidPolicy)
-		}
-		if math.IsNaN(p.Statistical.MaxDelta) || math.IsInf(p.Statistical.MaxDelta, 0) || p.Statistical.MaxDelta < 0 {
-			return Policy{}, fmt.Errorf("%w: max_delta must be finite and >= 0", ErrInvalidPolicy)
-		}
-		if math.IsNaN(p.Statistical.IndeterminateMargin) || math.IsInf(p.Statistical.IndeterminateMargin, 0) || p.Statistical.IndeterminateMargin < 0 {
-			return Policy{}, fmt.Errorf("%w: indeterminate_margin must be finite and >= 0", ErrInvalidPolicy)
-		}
-		out.Statistical = &StatisticalTolerance{
-			MinSamples:          p.Statistical.MinSamples,
-			Metric:              p.Statistical.Metric,
-			Alpha:               normalizeZeroFloat(p.Statistical.Alpha),
-			MaxDelta:            normalizeZeroFloat(p.Statistical.MaxDelta),
-			IndeterminateMargin: normalizeZeroFloat(p.Statistical.IndeterminateMargin),
-		}
-
+		out.Statistical = &StatisticalTolerance{MinSamples: p.Statistical.MinSamples, Metric: p.Statistical.Metric, Alpha: res.NormAlpha, MaxDelta: res.NormMaxDelta, IndeterminateMargin: res.NormMargin}
 	case KindEnvironment:
-		if p.Environment == nil {
-			return Policy{}, fmt.Errorf("%w: environment policy requires environment pins", ErrInvalidPolicy)
-		}
-		if p.Environment.GOOS != "" {
-			if err := validateCleanText("goos", p.Environment.GOOS, 64); err != nil {
-				return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-			}
-		}
-		if p.Environment.GOARCH != "" {
-			if err := validateCleanText("goarch", p.Environment.GOARCH, 64); err != nil {
-				return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-			}
-		}
-		if p.Environment.CompilerDigest != "" {
-			if err := validateSHA256("compiler_digest", p.Environment.CompilerDigest); err != nil {
-				return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-			}
-		}
-		if p.Environment.ToolchainDigest != "" {
-			if err := validateSHA256("toolchain_digest", p.Environment.ToolchainDigest); err != nil {
-				return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-			}
-		}
-		if p.Environment.SysrootDigest != "" {
-			if err := validateSHA256("sysroot_digest", p.Environment.SysrootDigest); err != nil {
-				return Policy{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-			}
-		}
-		allowed, err := canonicalStringList("allowed_env_vars", p.Environment.AllowedEnvVars)
-		if err != nil {
-			return Policy{}, err
-		}
-		if p.Environment.GOOS == "" && p.Environment.GOARCH == "" && p.Environment.CompilerDigest == "" && p.Environment.ToolchainDigest == "" && p.Environment.SysrootDigest == "" && len(allowed) == 0 {
-			return Policy{}, fmt.Errorf("%w: environment pins must specify at least one pin", ErrInvalidPolicy)
-		}
-		out.Environment = &EnvironmentPins{
-			GOOS:            p.Environment.GOOS,
-			GOARCH:          p.Environment.GOARCH,
-			CompilerDigest:  p.Environment.CompilerDigest,
-			ToolchainDigest: p.Environment.ToolchainDigest,
-			SysrootDigest:   p.Environment.SysrootDigest,
-			AllowedEnvVars:  allowed,
-		}
-
+		cp := *p.Environment
+		cp.AllowedEnvVars = sorted
+		out.Environment = &cp
 	case KindProvenance:
-		if p.Provenance == nil {
-			return Policy{}, fmt.Errorf("%w: provenance policy requires provenance pins", ErrInvalidPolicy)
-		}
-		builders, err := canonicalStringList("allowed_builder_ids", p.Provenance.AllowedBuilderIDs)
-		if err != nil {
-			return Policy{}, err
-		}
-		if !p.Provenance.RequireSLSA && !p.Provenance.RequireInToto && !p.Provenance.RequireSBOM && len(builders) == 0 {
-			return Policy{}, fmt.Errorf("%w: provenance pins must enforce at least one requirement", ErrInvalidPolicy)
-		}
-		out.Provenance = &ProvenancePins{
-			RequireSLSA:       p.Provenance.RequireSLSA,
-			RequireInToto:     p.Provenance.RequireInToto,
-			RequireSBOM:       p.Provenance.RequireSBOM,
-			AllowedBuilderIDs: builders,
+		cp := *p.Provenance
+		cp.AllowedBuilderIDs = sorted
+		out.Provenance = &cp
+	}
+	return out, nil
+}
+
+func sliceUTF8Valid(xs []string) bool {
+	for _, s := range xs {
+		if !utf8.ValidString(s) {
+			return false
 		}
 	}
-
-	return out, nil
+	return true
 }
 
 // Validate verifies that p is a valid versioned MethodPolicy.
@@ -687,80 +563,28 @@ func CanonicalizeELFSections(elfBytes []byte, allowedDriftFields []string) ([]by
 }
 
 func matchesDriftPattern(name string, patterns []string) bool {
-	for _, p := range patterns {
-		if strings.HasSuffix(p, "*") {
-			if strings.HasPrefix(name, strings.TrimSuffix(p, "*")) {
-				return true
-			}
-			continue
-		}
-		if name == p {
-			return true
-		}
-	}
-	return false
-}
-
-func canonicalStringList(field string, in []string) ([]string, error) {
-	if len(in) == 0 {
-		return nil, nil
-	}
-	if len(in) > MaxRuleListLen {
-		return nil, fmt.Errorf("%w: %s length %d exceeds max %d", ErrInvalidPolicy, field, len(in), MaxRuleListLen)
-	}
-	out := make([]string, len(in))
-	copy(out, in)
-	for _, s := range out {
-		if err := validateCleanText(field, s, 256); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
-		}
-	}
-	slices.Sort(out)
-	for i := 1; i < len(out); i++ {
-		if out[i] == out[i-1] {
-			return nil, fmt.Errorf("%w: duplicate entry %q in %s", ErrInvalidPolicy, out[i], field)
-		}
-	}
-	return out, nil
-}
-
-func normalizeZeroFloat(f float64) float64 {
-	if f == 0 {
-		return 0 // collapses -0.0 into +0.0
-	}
-	return f
+	ok, err := methodfari.TryMatchesDriftPattern(name, patterns)
+	return err == nil && ok
 }
 
 func validateSHA256(field, s string) error {
-	if len(s) != 64 {
-		return fmt.Errorf("%s must be 64 lowercase hex characters, got %d", field, len(s))
+	res, err := methodfari.TryValidateSha256(field, s)
+	if err != nil {
+		return fmt.Errorf("%s: %v", field, err)
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return fmt.Errorf("%s must contain only lowercase hex characters", field)
-		}
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }
 
 func validateCleanText(field, s string, maxLen int) error {
-	if s == "" {
-		return fmt.Errorf("%s must not be empty", field)
+	res, err := methodfari.TryValidateCleanText(field, s, uint64(maxLen), utf8.ValidString(s))
+	if err != nil {
+		return fmt.Errorf("%s: %v", field, err)
 	}
-	if len(s) > maxLen {
-		return fmt.Errorf("%s exceeds %d bytes", field, maxLen)
-	}
-	if !utf8.ValidString(s) {
-		return fmt.Errorf("%s must be valid UTF-8", field)
-	}
-	if strings.TrimSpace(s) != s {
-		return fmt.Errorf("%s must not have leading/trailing whitespace", field)
-	}
-	for _, r := range s {
-		if r == 0 || unicode.IsControl(r) {
-			return fmt.Errorf("%s contains control characters", field)
-		}
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }

@@ -10,10 +10,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 const (
@@ -76,27 +77,27 @@ func NewQuorumMember(role string, key nex.Public, id, operatorID, hostID, isolat
 	return m, nil
 }
 
+func toFariTesseraMember(m QuorumMember) corequorumfari.TesseraMemberIn {
+	keyValid := speculum.ValidatePublicKey(m.Key) == nil
+	var kid, signHex, encHex string
+	if keyValid {
+		kid, signHex, encHex = m.Key.ID(), speculum.Ed25519Fingerprint(m.Key.Signing), hex.EncodeToString(m.Key.Encryption)
+	}
+	return corequorumfari.TesseraMemberIn{
+		Role: m.Role, KeyValid: keyValid, Id: m.ID, KeyId: kid, SignHex: signHex, EncHex: encHex,
+		OperatorId: m.OperatorID, HostId: m.HostID, IsolationDomain: m.IsolationDomain,
+		Utf8Ok: utf8.ValidString(m.OperatorID) && utf8.ValidString(m.HostID) && utf8.ValidString(m.IsolationDomain),
+	}
+}
+
 // Validate checks role, key cryptographic validity, ID binding, and operator/host labels.
 func (m QuorumMember) Validate() error {
-	switch m.Role {
-	case RoleOwner, RoleWitness, RoleReproducer:
-	default:
-		return fmt.Errorf("invalid quorum member role %q", m.Role)
-	}
-	if err := speculum.ValidatePublicKey(m.Key); err != nil {
-		return fmt.Errorf("member key: %w", err)
-	}
-	if m.ID == "" || m.ID != m.Key.ID() {
-		return errors.New("member public ID does not match pinned key")
-	}
-	if err := validateLabel("operator_id", m.OperatorID, true); err != nil {
+	res, err := corequorumfari.TryValidateTesseraMember(toFariTesseraMember(m))
+	if err != nil {
 		return err
 	}
-	if err := validateLabel("host_id", m.HostID, true); err != nil {
-		return err
-	}
-	if err := validateLabel("isolation_domain", m.IsolationDomain, false); err != nil {
-		return err
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }
@@ -158,71 +159,20 @@ func (c QuorumConfig) MemberByID(id string) (QuorumMember, bool) {
 // Validate checks schema, quorum bounds, independence minimums, distinct keys,
 // and member labels across all N builders.
 func (c QuorumConfig) Validate() error {
-	if c.Schema != QuorumSchema {
-		return errors.New("unexpected quorum schema")
+	if 1+len(c.Witnesses) > MaxQuorumMembers {
+		return fmt.Errorf("quorum member count %d exceeds limit %d", 1+len(c.Witnesses), MaxQuorumMembers)
 	}
-	if len(c.Witnesses) == 0 {
-		return errors.New("quorum requires at least one witness")
+	members := make([]corequorumfari.TesseraMemberIn, 0, 1+len(c.Witnesses))
+	members = append(members, toFariTesseraMember(c.Owner))
+	for _, w := range c.Witnesses {
+		members = append(members, toFariTesseraMember(w))
 	}
-	total := 1 + len(c.Witnesses)
-	if total > MaxQuorumMembers {
-		return fmt.Errorf("quorum member count %d exceeds limit %d", total, MaxQuorumMembers)
+	res, err := corequorumfari.TryValidateTesseraQuorum(c.Schema, int64(c.K), int64(c.N), int64(c.MinDistinctOperators), int64(c.MinDistinctHosts), members)
+	if err != nil {
+		return err
 	}
-	if c.N != total {
-		return fmt.Errorf("quorum n=%d does not match 1+len(witnesses)=%d", c.N, total)
-	}
-	if c.K < 2 || c.K > c.N {
-		return fmt.Errorf("quorum threshold k=%d must be in [2, %d]", c.K, c.N)
-	}
-	if c.MinDistinctOperators < 2 || c.MinDistinctOperators > c.N {
-		return fmt.Errorf("min_distinct_operators=%d must be in [2, %d]", c.MinDistinctOperators, c.N)
-	}
-	if c.MinDistinctHosts < 2 || c.MinDistinctHosts > c.N {
-		return fmt.Errorf("min_distinct_hosts=%d must be in [2, %d]", c.MinDistinctHosts, c.N)
-	}
-	if err := c.Owner.Validate(); err != nil {
-		return fmt.Errorf("owner: %w", err)
-	}
-	if c.Owner.Role != RoleOwner {
-		return fmt.Errorf("owner role must be %q, got %q", RoleOwner, c.Owner.Role)
-	}
-
-	members := make([]QuorumMember, 0, total)
-	members = append(members, c.Owner)
-	for i, w := range c.Witnesses {
-		if err := w.Validate(); err != nil {
-			return fmt.Errorf("witness[%d]: %w", i, err)
-		}
-		if w.Role != RoleWitness && w.Role != RoleReproducer {
-			return fmt.Errorf("witness[%d]: role must be %q or %q, got %q", i, RoleWitness, RoleReproducer, w.Role)
-		}
-		members = append(members, w)
-	}
-
-	seenIDs := make(map[string]struct{}, total)
-	seenOperators := make(map[string]struct{}, total)
-	seenHosts := make(map[string]struct{}, total)
-	for i := 0; i < len(members); i++ {
-		if _, dup := seenIDs[members[i].ID]; dup {
-			return fmt.Errorf("duplicate member id %q", members[i].ID)
-		}
-		seenIDs[members[i].ID] = struct{}{}
-		seenOperators[members[i].OperatorID] = struct{}{}
-		seenHosts[members[i].HostID] = struct{}{}
-		for j := i + 1; j < len(members); j++ {
-			if speculum.SameSigner(members[i].Key, members[j].Key) {
-				return errors.New("quorum members share a signing key")
-			}
-			if bytes.Equal(members[i].Key.Encryption, members[j].Key.Encryption) {
-				return errors.New("quorum members share an encryption key")
-			}
-		}
-	}
-	if len(seenOperators) < c.MinDistinctOperators {
-		return fmt.Errorf("quorum has %d distinct operators, requires at least %d", len(seenOperators), c.MinDistinctOperators)
-	}
-	if len(seenHosts) < c.MinDistinctHosts {
-		return fmt.Errorf("quorum has %d distinct hosts, requires at least %d", len(seenHosts), c.MinDistinctHosts)
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }
@@ -309,22 +259,12 @@ func RotateQuorumMember(wire []byte, currentPin, targetID string, replacement Qu
 }
 
 func validateLabel(name, val string, required bool) error {
-	if val == "" {
-		if required {
-			return fmt.Errorf("%s is required", name)
-		}
-		return nil
+	res, err := corequorumfari.TryValidateTesseraLabel(name, val, required, utf8.ValidString(val))
+	if err != nil {
+		return err
 	}
-	if len(val) > MaxMemberLabelBytes {
-		return fmt.Errorf("%s exceeds %d bytes", name, MaxMemberLabelBytes)
-	}
-	if strings.TrimSpace(val) != val {
-		return fmt.Errorf("%s must not have leading or trailing whitespace", name)
-	}
-	for _, r := range val {
-		if r == 0 || unicode.IsControl(r) {
-			return fmt.Errorf("%s contains disallowed control characters", name)
-		}
+	if !res.Ok {
+		return errors.New(res.Message)
 	}
 	return nil
 }

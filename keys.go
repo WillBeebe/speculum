@@ -14,9 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 // GenerateKeyPair creates a fresh Nexum v3.3.0 signing identity (Ed25519 +
@@ -191,9 +192,6 @@ func LoadPrivateKey(path string) (PrivateKeyFile, error) {
 	if err := readStrictJSONFile(path, &kf); err != nil {
 		return PrivateKeyFile{}, err
 	}
-	if kf.Schema != KeyFileSchema {
-		return PrivateKeyFile{}, fmt.Errorf("%w: unexpected private key schema %q", ErrInvalidKey, kf.Schema)
-	}
 	derived, err := ValidatePrivateKey(kf.Identity)
 	if err != nil {
 		return PrivateKeyFile{}, err
@@ -201,14 +199,9 @@ func LoadPrivateKey(path string) (PrivateKeyFile, error) {
 	if err := ValidatePublicKey(kf.Public); err != nil {
 		return PrivateKeyFile{}, err
 	}
-	if derived.ID() != kf.Public.ID() || !bytes.Equal(derived.Signing, kf.Public.Signing) || !bytes.Equal(derived.Encryption, kf.Public.Encryption) {
-		return PrivateKeyFile{}, fmt.Errorf("%w: private key does not match embedded public key", ErrInvalidKey)
-	}
-	if kf.PublicID != derived.ID() {
-		return PrivateKeyFile{}, fmt.Errorf("%w: public_id mismatch in private key file", ErrInvalidKey)
-	}
-	if kf.Ed25519SHA256 != Ed25519Fingerprint(derived.Signing) {
-		return PrivateKeyFile{}, fmt.Errorf("%w: ed25519_sha256 mismatch in private key file", ErrInvalidKey)
+	derivedMatch := derived.ID() == kf.Public.ID() && bytes.Equal(derived.Signing, kf.Public.Signing) && bytes.Equal(derived.Encryption, kf.Public.Encryption)
+	if err := validateLoadedKeyMeta(true, kf.Schema, KeyFileSchema, derivedMatch, kf.PublicID == derived.ID(), kf.Ed25519SHA256 == Ed25519Fingerprint(derived.Signing)); err != nil {
+		return PrivateKeyFile{}, err
 	}
 	return kf, nil
 }
@@ -222,19 +215,24 @@ func LoadPublicKey(path string) (PublicKeyFile, error) {
 	if err := readStrictJSONFile(path, &pk); err != nil {
 		return PublicKeyFile{}, err
 	}
-	if pk.Schema != PublicKeyFileSchema {
-		return PublicKeyFile{}, fmt.Errorf("%w: unexpected public key schema %q", ErrInvalidKey, pk.Schema)
-	}
 	if err := ValidatePublicKey(pk.Public); err != nil {
 		return PublicKeyFile{}, err
 	}
-	if pk.PublicID != pk.Public.ID() {
-		return PublicKeyFile{}, fmt.Errorf("%w: public_id does not match pinned public key", ErrInvalidKey)
-	}
-	if pk.Ed25519SHA256 != Ed25519Fingerprint(pk.Public.Signing) {
-		return PublicKeyFile{}, fmt.Errorf("%w: ed25519_sha256 does not match pinned public key", ErrInvalidKey)
+	if err := validateLoadedKeyMeta(false, pk.Schema, PublicKeyFileSchema, true, pk.PublicID == pk.Public.ID(), pk.Ed25519SHA256 == Ed25519Fingerprint(pk.Public.Signing)); err != nil {
+		return PublicKeyFile{}, err
 	}
 	return pk, nil
+}
+
+func validateLoadedKeyMeta(isPrivate bool, schema, expSchema string, derivedMatch, pubIDMatch, edSHAMatch bool) error {
+	res, err := corequorumfari.TryValidateKeyfileLoaded(isPrivate, schema, expSchema, derivedMatch, pubIDMatch, edSHAMatch)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidKey, err)
+	}
+	if !res.Ok {
+		return fmt.Errorf("%w: %s", ErrInvalidKey, res.Message)
+	}
+	return nil
 }
 
 func allZeroBytes(b []byte) bool {
@@ -246,19 +244,15 @@ func allZeroBytes(b []byte) bool {
 }
 
 func validateTextField(name, val string, maxLen int) error {
-	if len(val) == 0 {
-		return fmt.Errorf("%w: %s must not be empty", ErrMissingData, name)
+	res, err := corequorumfari.TryValidateText1024(name, val, uint64(maxLen), false, true, utf8.ValidString(val))
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrInvalidInput, name, err)
 	}
-	if len(val) > maxLen {
-		return fmt.Errorf("%w: %s exceeds %d bytes", ErrInvalidInput, name, maxLen)
-	}
-	if strings.TrimSpace(val) != val {
-		return fmt.Errorf("%w: %s must not have leading or trailing whitespace", ErrInvalidInput, name)
-	}
-	for _, r := range val {
-		if r == 0 || unicode.IsControl(r) {
-			return fmt.Errorf("%w: %s contains disallowed control characters", ErrInvalidInput, name)
+	if !res.Ok {
+		if res.Code == "missing_data" {
+			return fmt.Errorf("%w: %s", ErrMissingData, res.Message)
 		}
+		return fmt.Errorf("%w: %s", ErrInvalidInput, res.Message)
 	}
 	return nil
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
 	"github.com/WillBeebe/speculum/capsule"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 // State classifies the cryptographic verification state of an agent-report/v1
@@ -180,19 +181,14 @@ func SignReportBytes(ctx context.Context, reportBytes []byte, opts SignOptions) 
 	if err := json.Unmarshal(reportBytes, &probe); err != nil {
 		return zero, fmt.Errorf("%w: report bytes are not valid JSON: %v", speculum.ErrInvalidInput, err)
 	}
-	if probe.Schema != speculum.AgentReportSchema {
-		return zero, fmt.Errorf("%w: report schema %q != %q", speculum.ErrInvalidInput, probe.Schema, speculum.AgentReportSchema)
+	rOut, rErr := corequorumfari.TryValidateReporterSignProbe(probe.Schema, speculum.AgentReportSchema, probe.Project, strings.TrimSpace(probe.Project) != "", opts.Subject)
+	if rErr != nil {
+		return zero, fmt.Errorf("%w: %v", speculum.ErrInvalidInput, rErr)
 	}
-	if strings.TrimSpace(probe.Project) == "" {
-		return zero, fmt.Errorf("%w: report project must not be empty", speculum.ErrInvalidInput)
+	if !rOut.Ok {
+		return zero, fmt.Errorf("%w: %s", speculum.ErrInvalidInput, rOut.Message)
 	}
-
-	subject := opts.Subject
-	if subject == "" {
-		subject = probe.Project
-	} else if subject != probe.Project {
-		return zero, fmt.Errorf("%w: report project %q does not match expected subject %q", speculum.ErrInvalidInput, probe.Project, subject)
-	}
+	subject := rOut.Subject
 
 	domain := opts.Domain
 	if domain == "" {

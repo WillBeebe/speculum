@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/WillBeebe/nexum/v3/nex"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 // CompareOptions configures an in-memory or file-backed comparison of two
@@ -195,361 +196,173 @@ func CompareFiles(opts CompareFilesOptions) ComparisonReport {
 // inputs, verifies and byte-compares actual artifact files when supplied, and
 // strictly separates VerdictSignedMismatch from VerdictUnverifiable.
 func Compare(opts CompareOptions) ComparisonReport {
-	var issues []Issue
-
+	var pre []corequorumfari.IssueItem
+	addPre := func(side string, code ReasonCode, detail string) {
+		pre = append(pre, corequorumfari.IssueItem{Side: side, Code: string(code), Detail: detail})
+	}
 	expRecipe, err := resolveOptionalRecipeDigest(opts.ExpectedRecipeDigest, opts.ExpectedRecipeFile)
 	if err != nil {
-		issues = append(issues, Issue{Code: classifyError(err), Detail: fmt.Sprintf("expected recipe: %v", err)})
+		addPre("", classifyError(err), fmt.Sprintf("expected recipe: %v", err))
 	}
 	if opts.ExpectedSourceRevision != "" {
 		if err := validateTextField("expected_source_revision", opts.ExpectedSourceRevision, MaxSourceRevisionBytes); err != nil {
-			issues = append(issues, Issue{Code: classifyError(err), Detail: err.Error()})
+			addPre("", classifyError(err), err.Error())
 		}
 	}
-
-	if opts.SharedArtifactPath != "" && (opts.ArtifactPathA != "" || opts.ArtifactPathB != "") {
-		issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: "cannot combine shared artifact path with per-side artifact paths"})
+	keyAOK := ValidatePublicKey(opts.KeyA) == nil
+	if !keyAOK {
+		addPre("a", ReasonInvalidKey, "pinned key A invalid")
 	}
-	if opts.RequireFiles && opts.SharedArtifactPath == "" && (opts.ArtifactPathA == "" || opts.ArtifactPathB == "") {
-		issues = append(issues, Issue{Code: ReasonMissingData, Detail: "actual artifact files are required (--artifact-a and --artifact-b, or --artifact)"})
+	keyBOK := ValidatePublicKey(opts.KeyB) == nil
+	if !keyBOK {
+		addPre("b", ReasonInvalidKey, "pinned key B invalid")
 	}
-
-	keyAOK := true
-	if err := ValidatePublicKey(opts.KeyA); err != nil {
-		keyAOK = false
-		issues = append(issues, Issue{Side: "a", Code: ReasonInvalidKey, Detail: fmt.Sprintf("pinned key A invalid: %v", err)})
-	}
-	keyBOK := true
-	if err := ValidatePublicKey(opts.KeyB); err != nil {
-		keyBOK = false
-		issues = append(issues, Issue{Side: "b", Code: ReasonInvalidKey, Detail: fmt.Sprintf("pinned key B invalid: %v", err)})
-	}
-
-	distinctSigners := false
-	if keyAOK && keyBOK {
-		if SameSigner(opts.KeyA, opts.KeyB) {
-			issues = append(issues, Issue{Code: ReasonSameSigner, Detail: "pinned keys A and B belong to the same Ed25519 signer; independent reproduction requires two distinct builders"})
-		} else {
-			distinctSigners = true
-		}
-	}
+	samePinned := keyAOK && keyBOK && SameSigner(opts.KeyA, opts.KeyB)
 
 	var sumA, sumB AttestationSummary
 	var attA, attB Attestation
 	var attAOK, attBOK bool
-
 	if opts.AttestationA == nil {
-		issues = append(issues, Issue{Side: "a", Code: ReasonMissingData, Detail: "attestation A is missing"})
+		addPre("a", ReasonMissingData, "attestation A is missing")
 	} else if keyAOK {
-		verified, pktHash, err := VerifyAttestation(opts.AttestationA, opts.KeyA)
-		if err != nil {
-			issues = append(issues, Issue{Side: "a", Code: classifyVerifyError(err), Detail: fmt.Sprintf("verify attestation A: %v", err)})
+		if v, ph, err := VerifyAttestation(opts.AttestationA, opts.KeyA); err != nil {
+			addPre("a", classifyVerifyError(err), fmt.Sprintf("verify attestation A: %v", err))
 		} else {
-			attA = verified
-			attAOK = true
-			sumA = summarizeAttestation(verified, pktHash)
+			attA, attAOK, sumA = v, true, summarizeAttestation(v, ph)
 		}
 	}
-
 	if opts.AttestationB == nil {
-		issues = append(issues, Issue{Side: "b", Code: ReasonMissingData, Detail: "attestation B is missing"})
+		addPre("b", ReasonMissingData, "attestation B is missing")
 	} else if keyBOK {
-		verified, pktHash, err := VerifyAttestation(opts.AttestationB, opts.KeyB)
-		if err != nil {
-			issues = append(issues, Issue{Side: "b", Code: classifyVerifyError(err), Detail: fmt.Sprintf("verify attestation B: %v", err)})
+		if v, ph, err := VerifyAttestation(opts.AttestationB, opts.KeyB); err != nil {
+			addPre("b", classifyVerifyError(err), fmt.Sprintf("verify attestation B: %v", err))
 		} else {
-			attB = verified
-			attBOK = true
-			sumB = summarizeAttestation(verified, pktHash)
+			attB, attBOK, sumB = v, true, summarizeAttestation(v, ph)
 		}
 	}
 
-	// Defense in depth: verify signer IDs and Ed25519 fingerprints in payloads are distinct.
-	if attAOK && attBOK && (attA.SignerID == attB.SignerID || attA.SignerEd25519Hash == attB.SignerEd25519Hash) {
-		distinctSigners = false
-		if !hasReason(issues, ReasonSameSigner) {
-			issues = append(issues, Issue{Code: ReasonSameSigner, Detail: "attestations A and B share the same signer identity"})
-		}
+	preOut, ferr := corequorumfari.TryEvaluateComparePre(corequorumfari.ComparePreIn{
+		SharedPath: opts.SharedArtifactPath, PathA: opts.ArtifactPathA, PathB: opts.ArtifactPathB,
+		RequireFiles: opts.RequireFiles, KeyAOk: keyAOK, KeyBOk: keyBOK, SamePinnedSigner: samePinned,
+		AttAOk: attAOK, AttBOk: attBOK, SignerIdA: attA.SignerID, SignerIdB: attB.SignerID,
+		EdA: attA.SignerEd25519Hash, EdB: attB.SignerEd25519Hash, SrcA: attA.SourceRevision, SrcB: attB.SourceRevision,
+		RecA: attA.RecipeDigest, RecB: attB.RecipeDigest, ExpSrc: opts.ExpectedSourceRevision, ExpRec: expRecipe,
+		PreIssues: pre,
+	})
+	if ferr != nil {
+		return unverifiableReport([]Issue{{Code: ReasonInvalidInput, Detail: ferr.Error()}}, false, sumA, sumB, opts.ExpectedSourceRevision, expRecipe)
 	}
-
-	sourceMatch := false
-	recipeMatch := false
-	if attAOK && attBOK {
-		if attA.SourceRevision == attB.SourceRevision {
-			sourceMatch = true
-		} else {
-			issues = append(issues, Issue{
-				Code:   ReasonSourceRevisionMismatch,
-				Detail: fmt.Sprintf("source_revision mismatch: A=%q vs B=%q", attA.SourceRevision, attB.SourceRevision),
-			})
-		}
-
-		if attA.RecipeDigest == attB.RecipeDigest {
-			recipeMatch = true
-		} else {
-			issues = append(issues, Issue{
-				Code:   ReasonRecipeDigestMismatch,
-				Detail: fmt.Sprintf("recipe_digest mismatch: A=%s vs B=%s", attA.RecipeDigest, attB.RecipeDigest),
-			})
-		}
-
-		if opts.ExpectedSourceRevision != "" {
-			if attA.SourceRevision != opts.ExpectedSourceRevision {
-				sourceMatch = false
-				issues = append(issues, Issue{
-					Side:   "a",
-					Code:   ReasonExpectedSourceMismatch,
-					Detail: fmt.Sprintf("attestation A source_revision %q does not match expected %q", attA.SourceRevision, opts.ExpectedSourceRevision),
-				})
-			}
-			if attB.SourceRevision != opts.ExpectedSourceRevision {
-				sourceMatch = false
-				issues = append(issues, Issue{
-					Side:   "b",
-					Code:   ReasonExpectedSourceMismatch,
-					Detail: fmt.Sprintf("attestation B source_revision %q does not match expected %q", attB.SourceRevision, opts.ExpectedSourceRevision),
-				})
-			}
-		}
-
-		if expRecipe != "" {
-			if attA.RecipeDigest != expRecipe {
-				recipeMatch = false
-				issues = append(issues, Issue{
-					Side:   "a",
-					Code:   ReasonExpectedRecipeMismatch,
-					Detail: fmt.Sprintf("attestation A recipe_digest %s does not match expected %s", attA.RecipeDigest, expRecipe),
-				})
-			}
-			if attB.RecipeDigest != expRecipe {
-				recipeMatch = false
-				issues = append(issues, Issue{
-					Side:   "b",
-					Code:   ReasonExpectedRecipeMismatch,
-					Detail: fmt.Sprintf("attestation B recipe_digest %s does not match expected %s", attB.RecipeDigest, expRecipe),
-				})
-			}
-		}
-	}
-
-	// If any cryptographic, signer-independence, or source/recipe precondition failed,
-	// stop before classifying as signed_mismatch.
-	if len(issues) > 0 {
-		rep := unverifiableReport(issues, distinctSigners, sumA, sumB, opts.ExpectedSourceRevision, expRecipe)
-		rep.SourceRevisionMatch = sourceMatch
-		rep.RecipeDigestMatch = recipeMatch
+	if len(preOut.Issues) > 0 {
+		rep := unverifiableReport(fromFariIssues(preOut.Issues), preOut.DistinctSigners, sumA, sumB, opts.ExpectedSourceRevision, expRecipe)
+		rep.SourceRevisionMatch, rep.RecipeDigestMatch = preOut.SourceMatch, preOut.RecipeMatch
 		return rep
 	}
 
 	attestedMatch := attA.ArtifactSHA256 == attB.ArtifactSHA256 && attA.ArtifactSize == attB.ArtifactSize
-
+	var issues []Issue
 	var fileChecks []FileCheck
 	var fileComp *FileComparison
 	filesCompared := false
+	postIn := corequorumfari.ComparePostIn{
+		AttestedMatch: attestedMatch, AttShaA: attA.ArtifactSHA256, AttSizeA: attA.ArtifactSize,
+		AttShaB: attB.ArtifactSHA256, AttSizeB: attB.ArtifactSize, SharedPath: opts.SharedArtifactPath,
+		SourceRev: attA.SourceRevision, RecipeDigest: attA.RecipeDigest,
+	}
 
 	if opts.SharedArtifactPath != "" {
 		fd, err := HashFile(opts.SharedArtifactPath)
 		if err != nil {
-			issues = append(issues, Issue{
-				Side:   "shared",
-				Code:   classifyFileError(err),
-				Detail: fmt.Sprintf("hash shared artifact %s: %v", opts.SharedArtifactPath, err),
-			})
+			issues = append(issues, Issue{Side: "shared", Code: classifyFileError(err), Detail: fmt.Sprintf("hash shared artifact %s: %v", opts.SharedArtifactPath, err)})
 		} else {
+			postIn.HasShared, postIn.SharedSha, postIn.SharedSize = true, fd.SHA256, fd.Size
+			filesCompared = true
 			matchA := fd.SHA256 == attA.ArtifactSHA256 && fd.Size == attA.ArtifactSize
 			matchB := fd.SHA256 == attB.ArtifactSHA256 && fd.Size == attB.ArtifactSize
 			fileChecks = append(fileChecks,
-				FileCheck{
-					Side:            "a",
-					Path:            opts.SharedArtifactPath,
-					ActualSHA256:    fd.SHA256,
-					ActualSize:      fd.Size,
-					MatchesAttested: matchA,
-					Detail:          fileMatchDetail("A", matchA),
-				},
-				FileCheck{
-					Side:            "b",
-					Path:            opts.SharedArtifactPath,
-					ActualSHA256:    fd.SHA256,
-					ActualSize:      fd.Size,
-					MatchesAttested: matchB,
-					Detail:          fileMatchDetail("B", matchB),
-				},
+				FileCheck{Side: "a", Path: opts.SharedArtifactPath, ActualSHA256: fd.SHA256, ActualSize: fd.Size, MatchesAttested: matchA, Detail: fileMatchDetail("A", matchA)},
+				FileCheck{Side: "b", Path: opts.SharedArtifactPath, ActualSHA256: fd.SHA256, ActualSize: fd.Size, MatchesAttested: matchB, Detail: fileMatchDetail("B", matchB)},
 			)
-			filesCompared = true
-			if attestedMatch && (!matchA || !matchB) {
-				issues = append(issues, Issue{
-					Side:   "shared",
-					Code:   ReasonArtifactFileMismatch,
-					Detail: fmt.Sprintf("local artifact %s (sha256=%s, size=%d) does not match agreed attestations (sha256=%s, size=%d)", opts.SharedArtifactPath, fd.SHA256, fd.Size, attA.ArtifactSHA256, attA.ArtifactSize),
-				})
-			} else if !attestedMatch && !matchA && !matchB {
-				issues = append(issues, Issue{
-					Side:   "shared",
-					Code:   ReasonArtifactFileMismatch,
-					Detail: fmt.Sprintf("local artifact %s (sha256=%s, size=%d) matches neither attestation A (%s) nor attestation B (%s)", opts.SharedArtifactPath, fd.SHA256, fd.Size, attA.ArtifactSHA256, attB.ArtifactSHA256),
-				})
-			}
 		}
 	} else {
 		if opts.ArtifactPathA != "" {
-			fc, issue := checkLocalArtifact("a", opts.ArtifactPathA, attA)
+			fc, iss := checkLocalArtifact("a", opts.ArtifactPathA, attA)
 			fileChecks = append(fileChecks, fc)
-			if issue != nil {
-				issues = append(issues, *issue)
+			if iss != nil {
+				issues = append(issues, *iss)
 			}
 		}
 		if opts.ArtifactPathB != "" {
-			fc, issue := checkLocalArtifact("b", opts.ArtifactPathB, attB)
+			fc, iss := checkLocalArtifact("b", opts.ArtifactPathB, attB)
 			fileChecks = append(fileChecks, fc)
-			if issue != nil {
-				issues = append(issues, *issue)
+			if iss != nil {
+				issues = append(issues, *iss)
 			}
 		}
-
-		// When both local files are present and match their respective signed
-		// attestations, perform a direct streaming byte-for-byte comparison.
 		if len(issues) == 0 && opts.ArtifactPathA != "" && opts.ArtifactPathB != "" {
 			comp, err := CompareFilesStreaming(opts.ArtifactPathA, opts.ArtifactPathB)
 			if err != nil {
-				issues = append(issues, Issue{
-					Code:   classifyFileError(err),
-					Detail: fmt.Sprintf("compare local artifacts: %v", err),
-				})
+				issues = append(issues, Issue{Code: classifyFileError(err), Detail: fmt.Sprintf("compare local artifacts: %v", err)})
 			} else {
-				// Re-check against attested digests to guard against TOCTOU file mutation.
-				if comp.SHA256A != attA.ArtifactSHA256 || comp.SizeA != attA.ArtifactSize {
-					issues = append(issues, Issue{
-						Side:   "a",
-						Code:   ReasonArtifactFileMismatch,
-						Detail: "local artifact A changed during comparison and no longer matches attestation A",
-					})
-				}
-				if comp.SHA256B != attB.ArtifactSHA256 || comp.SizeB != attB.ArtifactSize {
-					issues = append(issues, Issue{
-						Side:   "b",
-						Code:   ReasonArtifactFileMismatch,
-						Detail: "local artifact B changed during comparison and no longer matches attestation B",
-					})
-				}
-				if attestedMatch && !comp.ByteEqual {
-					issues = append(issues, Issue{
-						Code:   ReasonArtifactFileMismatch,
-						Detail: "actual artifact files are not byte-equal despite matching attested digests",
-					})
-				}
-				fileComp = &comp
-				filesCompared = true
+				postIn.HasComp, postIn.CompShaA, postIn.CompSizeA, postIn.CompShaB, postIn.CompSizeB, postIn.CompByteEqual = true, comp.SHA256A, comp.SizeA, comp.SHA256B, comp.SizeB, comp.ByteEqual
+				fileComp, filesCompared = &comp, true
 			}
 		}
 	}
+	postIn.FilesCompared = filesCompared
+	if fileComp != nil && fileComp.FirstDiffOffset != nil {
+		postIn.HasFirstDiff, postIn.FirstDiff = true, *fileComp.FirstDiffOffset
+	}
+	postOut, ferr := corequorumfari.TryEvaluateComparePost(postIn)
+	if ferr != nil {
+		issues = append(issues, Issue{Code: ReasonInvalidInput, Detail: ferr.Error()})
+	} else {
+		issues = append(issues, fromFariIssues(postOut.Issues)...)
+	}
 
 	if len(issues) > 0 {
-		rep := unverifiableReport(issues, distinctSigners, sumA, sumB, opts.ExpectedSourceRevision, expRecipe)
-		rep.SourceRevisionMatch = sourceMatch
-		rep.RecipeDigestMatch = recipeMatch
-		rep.SourceRevision = attA.SourceRevision
-		rep.RecipeDigest = attA.RecipeDigest
-		rep.FileChecks = fileChecks
-		rep.FileComparison = fileComp
-		rep.FilesCompared = filesCompared
+		rep := unverifiableReport(issues, preOut.DistinctSigners, sumA, sumB, opts.ExpectedSourceRevision, expRecipe)
+		rep.SourceRevisionMatch, rep.RecipeDigestMatch = preOut.SourceMatch, preOut.RecipeMatch
+		rep.SourceRevision, rep.RecipeDigest, rep.FileChecks, rep.FileComparison, rep.FilesCompared = attA.SourceRevision, attA.RecipeDigest, fileChecks, fileComp, filesCompared
 		return rep
 	}
 
-	if attestedMatch {
-		summary := fmt.Sprintf("Independent reproduction verified: two distinct pinned builders attested identical artifact %s (%d bytes) for source %s.", attA.ArtifactSHA256[:12], attA.ArtifactSize, attA.SourceRevision)
-		if filesCompared {
-			summary = fmt.Sprintf("Independent reproduction verified with local files: two distinct pinned builders and actual files match %s (%d bytes) for source %s.", attA.ArtifactSHA256[:12], attA.ArtifactSize, attA.SourceRevision)
+	rep := ComparisonReport{
+		Schema: ComparisonReportSchema, Verdict: Verdict(postOut.Verdict), Status: ReportStatus(postOut.Status),
+		Summary: postOut.Summary, DistinctSigners: true, SourceRevisionMatch: true, RecipeDigestMatch: true,
+		ArtifactDigestMatch: attestedMatch, FilesCompared: filesCompared, SourceRevision: attA.SourceRevision,
+		RecipeDigest: attA.RecipeDigest, ExpectedSource: opts.ExpectedSourceRevision, ExpectedRecipeDigest: expRecipe,
+		AttestationA: sumA, AttestationB: sumB, FileChecks: fileChecks, FileComparison: fileComp,
+	}
+	if !attestedMatch {
+		var firstDiff *int64
+		if fileComp != nil && fileComp.FirstDiffOffset != nil {
+			v := *fileComp.FirstDiffOffset
+			firstDiff = &v
 		}
-		return ComparisonReport{
-			Schema:               ComparisonReportSchema,
-			Verdict:              VerdictReproduced,
-			Status:               StatusOK,
-			Summary:              summary,
-			DistinctSigners:      true,
-			SourceRevisionMatch:  true,
-			RecipeDigestMatch:    true,
-			ArtifactDigestMatch:  true,
-			FilesCompared:        filesCompared,
-			SourceRevision:       attA.SourceRevision,
-			RecipeDigest:         attA.RecipeDigest,
-			ExpectedSource:       opts.ExpectedSourceRevision,
-			ExpectedRecipeDigest: expRecipe,
-			AttestationA:         sumA,
-			AttestationB:         sumB,
-			FileChecks:           fileChecks,
-			FileComparison:       fileComp,
+		rep.SignedMismatch = &SignedMismatchDetail{
+			SourceRevision: attA.SourceRevision, RecipeDigest: attA.RecipeDigest,
+			ArtifactSHA256A: attA.ArtifactSHA256, ArtifactSizeA: attA.ArtifactSize,
+			ArtifactSHA256B: attB.ArtifactSHA256, ArtifactSizeB: attB.ArtifactSize,
+			SignerIDA: attA.SignerID, SignerIDB: attB.SignerID, FirstDiffOffset: firstDiff,
 		}
 	}
-
-	// Both attestations are cryptographically valid under distinct pinned keys,
-	// agree on source_revision and recipe_digest (and expectations), and any
-	// per-side actual files match their own attestations — yet the produced
-	// artifacts differ. This is a verified SIGNED MISMATCH, distinct from
-	// unverifiable inputs.
-	var firstDiff *int64
-	if fileComp != nil && fileComp.FirstDiffOffset != nil {
-		v := *fileComp.FirstDiffOffset
-		firstDiff = &v
-	}
-	mismatch := &SignedMismatchDetail{
-		SourceRevision:  attA.SourceRevision,
-		RecipeDigest:    attA.RecipeDigest,
-		ArtifactSHA256A: attA.ArtifactSHA256,
-		ArtifactSizeA:   attA.ArtifactSize,
-		ArtifactSHA256B: attB.ArtifactSHA256,
-		ArtifactSizeB:   attB.ArtifactSize,
-		SignerIDA:       attA.SignerID,
-		SignerIDB:       attB.SignerID,
-		FirstDiffOffset: firstDiff,
-	}
-	summary := fmt.Sprintf("Signed mismatch: two distinct pinned builders produced different artifacts (%s vs %s) for identical source %s and recipe %s.", attA.ArtifactSHA256[:12], attB.ArtifactSHA256[:12], attA.SourceRevision, attA.RecipeDigest[:12])
-	if firstDiff != nil {
-		summary = fmt.Sprintf("Signed mismatch: two distinct pinned builders produced different artifacts (%s vs %s, first differing byte at offset %d) for identical source %s and recipe %s.", attA.ArtifactSHA256[:12], attB.ArtifactSHA256[:12], *firstDiff, attA.SourceRevision, attA.RecipeDigest[:12])
-	}
-	return ComparisonReport{
-		Schema:               ComparisonReportSchema,
-		Verdict:              VerdictSignedMismatch,
-		Status:               StatusAttention,
-		Summary:              summary,
-		DistinctSigners:      true,
-		SourceRevisionMatch:  true,
-		RecipeDigestMatch:    true,
-		ArtifactDigestMatch:  false,
-		FilesCompared:        filesCompared,
-		SourceRevision:       attA.SourceRevision,
-		RecipeDigest:         attA.RecipeDigest,
-		ExpectedSource:       opts.ExpectedSourceRevision,
-		ExpectedRecipeDigest: expRecipe,
-		AttestationA:         sumA,
-		AttestationB:         sumB,
-		FileChecks:           fileChecks,
-		FileComparison:       fileComp,
-		SignedMismatch:       mismatch,
-	}
+	return rep
 }
 
 func unverifiableReport(issues []Issue, distinctSigners bool, sumA, sumB AttestationSummary, expSource, expRecipe string) ComparisonReport {
-	codes := make([]string, 0, len(issues))
-	seen := make(map[ReasonCode]struct{}, len(issues))
-	for _, iss := range issues {
-		if _, ok := seen[iss.Code]; !ok {
-			seen[iss.Code] = struct{}{}
-			codes = append(codes, string(iss.Code))
-		}
+	items := make([]corequorumfari.IssueItem, len(issues))
+	for i, iss := range issues {
+		items[i] = corequorumfari.IssueItem{Side: iss.Side, Code: string(iss.Code)}
 	}
-	summary := fmt.Sprintf("Unverifiable reproduction inputs (%s): %s", strings.Join(codes, ", "), issues[0].Detail)
+	codes, err := corequorumfari.TryDedupIssueCodes(items)
+	if err != nil || codes == "" {
+		codes = string(issues[0].Code)
+	}
+	summary := fmt.Sprintf("Unverifiable reproduction inputs (%s): %s", codes, issues[0].Detail)
 	return ComparisonReport{
-		Schema:               ComparisonReportSchema,
-		Verdict:              VerdictUnverifiable,
-		Status:               StatusError,
-		Summary:              summary,
-		DistinctSigners:      distinctSigners,
-		ExpectedSource:       expSource,
-		ExpectedRecipeDigest: expRecipe,
-		AttestationA:         sumA,
-		AttestationB:         sumB,
-		Issues:               issues,
+		Schema: ComparisonReportSchema, Verdict: VerdictUnverifiable, Status: StatusError,
+		Summary: summary, DistinctSigners: distinctSigners, ExpectedSource: expSource,
+		ExpectedRecipeDigest: expRecipe, AttestationA: sumA, AttestationB: sumB, Issues: issues,
 	}
 }
 
@@ -627,70 +440,28 @@ func resolveOptionalRecipeDigest(digest, file string) (string, error) {
 	return resolveRecipeDigest(digest, file)
 }
 
-func hasReason(issues []Issue, code ReasonCode) bool {
-	for _, iss := range issues {
-		if iss.Code == code {
-			return true
-		}
-	}
-	return false
-}
-
-func classifyError(err error) ReasonCode {
+func classifyReason(mode string, err error) ReasonCode {
+	tag := "other"
 	switch {
 	case errors.Is(err, ErrMissingData):
-		return ReasonMissingData
+		tag = "missing"
 	case errors.Is(err, ErrInvalidKey):
-		return ReasonInvalidKey
+		tag = "key"
 	case errors.Is(err, ErrSignatureInvalid):
-		return ReasonSignatureInvalid
+		tag = "sig"
 	case errors.Is(err, ErrTamperedAttestation):
-		return ReasonTamperedAttestation
-	default:
-		return ReasonInvalidInput
-	}
-}
-
-func classifyKeyError(err error) ReasonCode {
-	switch {
-	case errors.Is(err, ErrMissingData):
-		return ReasonMissingData
+		tag = "tampered"
 	case errors.Is(err, ErrInvalidInput):
-		return ReasonInvalidJSON
-	default:
-		return ReasonInvalidKey
+		tag = "input"
 	}
-}
-
-func classifyLoadError(err error) ReasonCode {
-	switch {
-	case errors.Is(err, ErrMissingData):
-		return ReasonMissingData
-	case errors.Is(err, ErrInvalidInput):
-		return ReasonInvalidJSON
-	default:
-		return ReasonInvalidAttestation
-	}
-}
-
-func classifyVerifyError(err error) ReasonCode {
-	switch {
-	case errors.Is(err, ErrMissingData):
-		return ReasonMissingData
-	case errors.Is(err, ErrInvalidKey):
-		return ReasonInvalidKey
-	case errors.Is(err, ErrSignatureInvalid):
-		return ReasonSignatureInvalid
-	case errors.Is(err, ErrTamperedAttestation):
-		return ReasonTamperedAttestation
-	default:
-		return ReasonInvalidAttestation
-	}
-}
-
-func classifyFileError(err error) ReasonCode {
-	if errors.Is(err, ErrMissingData) {
-		return ReasonArtifactFileMissing
+	if out, ferr := corequorumfari.TryClassifyErrReason(mode, tag); ferr == nil && out != "" {
+		return ReasonCode(out)
 	}
 	return ReasonInvalidInput
 }
+
+func classifyError(err error) ReasonCode       { return classifyReason("base", err) }
+func classifyKeyError(err error) ReasonCode    { return classifyReason("key", err) }
+func classifyLoadError(err error) ReasonCode   { return classifyReason("load", err) }
+func classifyVerifyError(err error) ReasonCode { return classifyReason("verify", err) }
+func classifyFileError(err error) ReasonCode   { return classifyReason("file", err) }

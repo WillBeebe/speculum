@@ -10,17 +10,16 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
 	"github.com/WillBeebe/speculum/farifile"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 var deterministicZipEpoch = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -42,14 +41,11 @@ func ComputeTreeSHA256(entries []CapsuleEntry) string {
 }
 
 func entryStateToken(e CapsuleEntry) string {
-	switch {
-	case e.Redacted:
-		return "redacted"
-	case e.Encrypted:
-		return "encrypted:" + e.EncryptedSHA256
-	default:
+	tok, err := corequorumfari.TryEntryStateToken(e.Redacted, e.Encrypted, e.EncryptedSHA256)
+	if err != nil {
 		return "present"
 	}
+	return tok
 }
 
 // writeDeterministicZIP encodes files using zip.Store (method 0), sorted clean
@@ -160,21 +156,13 @@ func readCapsuleZIP(raw []byte) (map[string][]byte, error) {
 // ValidateRelPath rejects empty, absolute, backslash, NUL, noncanonical, or
 // traversal ("..") capsule ZIP entry paths.
 func ValidateRelPath(p string) error {
-	if p == "" || p == "." || p == ".." {
+	if !utf8.ValidString(p) {
 		return fmt.Errorf("%w: invalid capsule path %q", ErrCapsuleInvalid, p)
 	}
-	if !utf8.ValidString(p) || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || strings.ContainsRune(p, 0) {
-		return fmt.Errorf("%w: invalid capsule path %q", ErrCapsuleInvalid, p)
+	if ok, err := corequorumfari.TryValidateCapsuleRelPath(p, true); err == nil && ok {
+		return nil
 	}
-	if path.Clean(p) != p {
-		return fmt.Errorf("%w: noncanonical capsule path %q", ErrCapsuleInvalid, p)
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return fmt.Errorf("%w: invalid path segment in %q", ErrCapsuleInvalid, p)
-		}
-	}
-	return nil
+	return fmt.Errorf("%w: invalid capsule path %q", ErrCapsuleInvalid, p)
 }
 
 func sha256Hex(b []byte) string {
@@ -264,22 +252,15 @@ func checkJSONTokenNoDup(dec *json.Decoder, depth int) error {
 }
 
 func validateTextField(name, val string, maxLen int, allowEmpty bool) error {
-	if val == "" {
-		if allowEmpty {
-			return nil
-		}
-		return fmt.Errorf("%w: %s is required", ErrCapsuleInvalid, name)
-	}
-	if len(val) > maxLen {
-		return fmt.Errorf("%w: %s exceeds %d bytes", ErrCapsuleInvalid, name, maxLen)
-	}
-	if !utf8.ValidString(val) || strings.TrimSpace(val) != val {
+	if !utf8.ValidString(val) {
 		return fmt.Errorf("%w: %s must be valid trimmed UTF-8", ErrCapsuleInvalid, name)
 	}
-	for _, r := range val {
-		if r == 0 || unicode.IsControl(r) {
-			return fmt.Errorf("%w: %s contains control characters", ErrCapsuleInvalid, name)
-		}
+	res, err := corequorumfari.TryValidateText1024(name, val, uint64(maxLen), allowEmpty, true, true)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrCapsuleInvalid, name, err)
+	}
+	if !res.Ok {
+		return fmt.Errorf("%w: %s", ErrCapsuleInvalid, res.Message)
 	}
 	return nil
 }
@@ -288,28 +269,32 @@ func validateRetentionPolicy(r *farifile.RetentionPolicy, createdAt time.Time) e
 	if r == nil {
 		return nil
 	}
-	switch r.Mode {
-	case farifile.RetentionEphemeral, farifile.RetentionStandard, farifile.RetentionArchival, farifile.RetentionPinned:
-	default:
-		return fmt.Errorf("%w: invalid retention mode %q", ErrCapsuleInvalid, r.Mode)
-	}
-	var minT, maxT time.Time
-	var err error
+	var minS, minNS, maxS, maxNS int64
+	var hasMin, hasMax bool
 	if r.MinRetainUntilUTC != "" {
-		if minT, err = speculum.ParseTimestampUTC(r.MinRetainUntilUTC); err != nil {
+		t, err := speculum.ParseTimestampUTC(r.MinRetainUntilUTC)
+		if err != nil {
 			return fmt.Errorf("%w: retention min_retain_until_utc: %v", ErrCapsuleInvalid, err)
 		}
+		minS, minNS, hasMin = t.Unix(), int64(t.Nanosecond()), true
 	}
 	if r.MaxRetainUntilUTC != "" {
-		if maxT, err = speculum.ParseTimestampUTC(r.MaxRetainUntilUTC); err != nil {
+		t, err := speculum.ParseTimestampUTC(r.MaxRetainUntilUTC)
+		if err != nil {
 			return fmt.Errorf("%w: retention max_retain_until_utc: %v", ErrCapsuleInvalid, err)
 		}
-		if maxT.Before(createdAt) {
-			return fmt.Errorf("%w: retention max_retain_until_utc precedes created_at_utc", ErrCapsuleInvalid)
-		}
+		maxS, maxNS, hasMax = t.Unix(), int64(t.Nanosecond()), true
 	}
-	if !minT.IsZero() && !maxT.IsZero() && minT.After(maxT) {
-		return fmt.Errorf("%w: retention min_retain_until_utc exceeds max_retain_until_utc", ErrCapsuleInvalid)
+	cr := createdAt.UTC()
+	res, err := corequorumfari.TryValidateRetentionPolicyCore(r.Mode, hasMin, minS, minNS, hasMax, maxS, maxNS, cr.Unix(), int64(cr.Nanosecond()), false, false, 0, 0)
+	if err != nil || !res.Ok {
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else {
+			msg = res.Message
+		}
+		return fmt.Errorf("%w: retention: %s", ErrCapsuleInvalid, msg)
 	}
 	return nil
 }

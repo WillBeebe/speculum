@@ -5,11 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 // ExecutionRequest is the data-only handoff document emitted by Speculum for
@@ -136,23 +137,8 @@ func NewExecutionRequest(opts ExecutionRequestOptions) (ExecutionRequest, error)
 // ValidateExecutionRequest checks structural validity, method policy, and
 // expiry window of req at UTC clock now.
 func ValidateExecutionRequest(req ExecutionRequest, now time.Time) error {
-	if req.Schema != ExecutionRequestSchema {
-		return fmt.Errorf("%w: unexpected request schema %q", ErrHandoffInvalid, req.Schema)
-	}
-	if err := validateTextField("request_id", req.RequestID, 128, false); err != nil {
-		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
-	}
-	if err := validateTextField("source_revision", req.SourceRevision, speculum.MaxSourceRevisionBytes, false); err != nil {
-		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
-	}
-	if err := speculum.ValidateSHA256(req.RecipeDigest); err != nil {
-		return fmt.Errorf("%w: recipe_digest: %v", ErrHandoffInvalid, err)
-	}
 	if _, err := req.MethodPolicy.Digest(); err != nil {
 		return fmt.Errorf("%w: method_policy: %v", ErrHandoffInvalid, err)
-	}
-	if req.CapsuleSHA256 != "" && speculum.ValidateSHA256(req.CapsuleSHA256) != nil {
-		return fmt.Errorf("%w: invalid capsule_sha256", ErrHandoffInvalid)
 	}
 	issued, err := speculum.ParseTimestampUTC(req.IssuedAtUTC)
 	if err != nil {
@@ -162,19 +148,28 @@ func ValidateExecutionRequest(req ExecutionRequest, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("%w: expires_at_utc: %v", ErrHandoffInvalid, err)
 	}
-	if !expires.After(issued) {
-		return fmt.Errorf("%w: expires_at_utc must be strictly after issued_at_utc", ErrHandoffInvalid)
-	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
 		now = now.UTC()
 	}
-	if now.Before(issued) {
-		return fmt.Errorf("%w: clock precedes issued_at_utc", ErrHandoffInvalid)
+	if !utf8.ValidString(req.RequestID) || !utf8.ValidString(req.SourceRevision) {
+		return fmt.Errorf("%w: invalid UTF-8 in request fields", ErrHandoffInvalid)
 	}
-	if !now.Before(expires) {
-		return fmt.Errorf("%w: execution request expired at %s", ErrExpired, req.ExpiresAtUTC)
+	res, err := corequorumfari.TryValidateExecRequestCore(
+		req.Schema, req.RequestID, true, req.SourceRevision, true, uint64(speculum.MaxSourceRevisionBytes),
+		req.RecipeDigest, req.CapsuleSHA256,
+		issued.Unix(), int64(issued.Nanosecond()), expires.Unix(), int64(expires.Nanosecond()),
+		now.Unix(), int64(now.Nanosecond()),
+	)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
+	}
+	if !res.Ok {
+		if res.Code == "expired" {
+			return fmt.Errorf("%w: execution request expired at %s", ErrExpired, req.ExpiresAtUTC)
+		}
+		return fmt.Errorf("%w: %s", ErrHandoffInvalid, res.Message)
 	}
 	return nil
 }
@@ -188,94 +183,64 @@ func ValidateExecutionResult(req ExecutionRequest, res ExecutionResult, pinnedBu
 	if err := speculum.ValidatePublicKey(pinnedBuilder); err != nil {
 		return fmt.Errorf("%w: pinned builder key: %v", ErrHandoffInvalid, err)
 	}
-	if res.Schema != ExecutionResultSchema {
-		return fmt.Errorf("%w: unexpected result schema %q", ErrHandoffInvalid, res.Schema)
-	}
-	if res.RequestID != req.RequestID {
-		return fmt.Errorf("%w: result request_id %q != request %q", ErrHandoffInvalid, res.RequestID, req.RequestID)
-	}
-	if err := validateTextField("provider_id", res.ProviderID, 256, false); err != nil {
-		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
-	}
-	if err := validateTextField("operator_id", res.OperatorID, 256, false); err != nil {
-		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
-	}
-	if err := validateTextField("host_id", res.HostID, 256, false); err != nil {
-		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
-	}
-	if err := validateTextField("isolation_domain", res.IsolationDomain, 256, true); err != nil {
-		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
-	}
-	if len(res.ProducedArtifacts) == 0 {
-		return fmt.Errorf("%w: produced_artifacts must not be empty", ErrHandoffInvalid)
-	}
-	artDigests := make(map[string]int64, len(res.ProducedArtifacts))
-	for i, a := range res.ProducedArtifacts {
-		if err := validateTextField("artifact name", a.Name, 256, false); err != nil || strings.ContainsAny(a.Name, `/\`) {
-			return fmt.Errorf("%w: produced_artifacts[%d] invalid name %q", ErrHandoffInvalid, i, a.Name)
-		}
-		if err := speculum.ValidateSHA256(a.SHA256); err != nil || a.Size < 0 {
-			return fmt.Errorf("%w: produced_artifacts[%d] invalid digest or size", ErrHandoffInvalid, i)
-		}
-		artDigests[a.SHA256] = a.Size
-	}
-
 	issued, _ := speculum.ParseTimestampUTC(req.IssuedAtUTC)
 	expires, _ := speculum.ParseTimestampUTC(req.ExpiresAtUTC)
 	completed, err := speculum.ParseTimestampUTC(res.CompletedAtUTC)
 	if err != nil {
 		return fmt.Errorf("%w: completed_at_utc: %v", ErrHandoffInvalid, err)
 	}
-	if completed.Before(issued) || !completed.Before(expires) {
-		return fmt.Errorf("%w: completed_at_utc %s outside active request window", ErrHandoffInvalid, res.CompletedAtUTC)
+	if !utf8.ValidString(res.ProviderID) || !utf8.ValidString(res.OperatorID) || !utf8.ValidString(res.HostID) || !utf8.ValidString(res.IsolationDomain) {
+		return fmt.Errorf("%w: invalid UTF-8 in execution result fields", ErrHandoffInvalid)
 	}
-
-	if res.Attestation == nil && res.ExtendedAttestation == nil {
-		return fmt.Errorf("%w: execution result requires signed attestation or extended_attestation", ErrHandoffInvalid)
+	rCheck, err := corequorumfari.TryValidateExecResultCore(
+		res.Schema, res.RequestID, req.RequestID,
+		res.ProviderID, true, res.OperatorID, true, res.HostID, true, res.IsolationDomain, true,
+		int64(len(res.ProducedArtifacts)),
+		issued.Unix(), int64(issued.Nanosecond()), expires.Unix(), int64(expires.Nanosecond()),
+		completed.Unix(), int64(completed.Nanosecond()),
+		res.Attestation != nil, res.ExtendedAttestation != nil,
+	)
+	if err != nil || !rCheck.Ok {
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
+		}
+		return fmt.Errorf("%w: %s", ErrHandoffInvalid, rCheck.Message)
 	}
-	if res.Attestation != nil && res.ExtendedAttestation != nil {
-		return fmt.Errorf("%w: specify either attestation or extended_attestation, not both", ErrHandoffInvalid)
+	artDigests := make(map[string]int64, len(res.ProducedArtifacts))
+	for i, a := range res.ProducedArtifacts {
+		if !utf8.ValidString(a.Name) {
+			return fmt.Errorf("%w: produced_artifacts[%d] invalid name %q", ErrHandoffInvalid, i, a.Name)
+		}
+		av, err := corequorumfari.TryValidateProducedArtifact(a.Name, true, a.SHA256, a.Size)
+		if err != nil || !av.Ok {
+			return fmt.Errorf("%w: produced_artifacts[%d] invalid artifact", ErrHandoffInvalid, i)
+		}
+		artDigests[a.SHA256] = a.Size
 	}
 	mpHash, err := req.MethodPolicy.Digest()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrHandoffInvalid, err)
 	}
-
 	if res.ExtendedAttestation != nil {
 		att, _, err := speculum.VerifyExtendedAttestation(res.ExtendedAttestation, pinnedBuilder)
 		if err != nil {
 			return fmt.Errorf("%w: extended attestation: %v", ErrSignatureInvalid, err)
 		}
-		if att.SourceRevision != req.SourceRevision || att.RecipeDigest != req.RecipeDigest {
-			return fmt.Errorf("%w: attestation source/recipe disagrees with execution request", ErrHandoffInvalid)
-		}
-		if att.Method != "" && att.Method != req.MethodPolicy.Method {
-			return fmt.Errorf("%w: attestation method %q != request %q", ErrHandoffInvalid, att.Method, req.MethodPolicy.Method)
-		}
-		if att.MethodPolicySHA256 != "" && att.MethodPolicySHA256 != mpHash {
-			return fmt.Errorf("%w: attestation method_policy_sha256 disagrees with request", ErrHandoffInvalid)
-		}
-		if att.OperatorID != "" && att.OperatorID != res.OperatorID {
-			return fmt.Errorf("%w: attestation operator_id disagrees with result operator_id", ErrHandoffInvalid)
-		}
-		if att.HostID != "" && att.HostID != res.HostID {
-			return fmt.Errorf("%w: attestation host_id disagrees with result host_id", ErrHandoffInvalid)
-		}
-		if sz, ok := artDigests[att.ArtifactSHA256]; !ok || sz != att.ArtifactSize {
-			return fmt.Errorf("%w: attested artifact not present in produced_artifacts", ErrHandoffInvalid)
+		sz, ok := artDigests[att.ArtifactSHA256]
+		b, err := corequorumfari.TryValidateExecAttBindings(true, att.SourceRevision, req.SourceRevision, att.RecipeDigest, req.RecipeDigest, string(att.Method), string(req.MethodPolicy.Method), att.MethodPolicySHA256, mpHash, att.OperatorID, res.OperatorID, att.HostID, res.HostID, ok, sz, att.ArtifactSize)
+		if err != nil || !b.Ok {
+			return fmt.Errorf("%w: %s", ErrHandoffInvalid, b.Message)
 		}
 		return nil
 	}
-
 	att, _, err := speculum.VerifyAttestation(res.Attestation, pinnedBuilder)
 	if err != nil {
 		return fmt.Errorf("%w: attestation: %v", ErrSignatureInvalid, err)
 	}
-	if att.SourceRevision != req.SourceRevision || att.RecipeDigest != req.RecipeDigest {
-		return fmt.Errorf("%w: attestation source/recipe disagrees with execution request", ErrHandoffInvalid)
-	}
-	if sz, ok := artDigests[att.ArtifactSHA256]; !ok || sz != att.ArtifactSize {
-		return fmt.Errorf("%w: attested artifact not present in produced_artifacts", ErrHandoffInvalid)
+	sz, ok := artDigests[att.ArtifactSHA256]
+	b, err := corequorumfari.TryValidateExecAttBindings(false, att.SourceRevision, req.SourceRevision, att.RecipeDigest, req.RecipeDigest, "", "", "", "", "", "", "", "", ok, sz, att.ArtifactSize)
+	if err != nil || !b.Ok {
+		return fmt.Errorf("%w: %s", ErrHandoffInvalid, b.Message)
 	}
 	return nil
 }

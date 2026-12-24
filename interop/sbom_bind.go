@@ -1,12 +1,12 @@
 package interop
 
 import (
-	"fmt"
 	"slices"
-	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/speculum"
+	interopfari "github.com/WillBeebe/speculum/internal/fari5wave4/interop"
 )
 
 // SBOMFormat identifies a supported SBOM specification and version.
@@ -121,16 +121,11 @@ func (b SBOMBinding) ResourceDescriptor() ResourceDescriptor {
 }
 
 func sbomMediaType(f SBOMFormat) string {
-	switch f {
-	case SBOMFormatSPDX23:
-		return "application/spdx+json"
-	case SBOMFormatSPDX30:
-		return "application/spdx+json;version=3.0"
-	case SBOMFormatCycloneDX15, SBOMFormatCycloneDX16:
-		return "application/vnd.cyclonedx+json"
-	default:
+	s, err := interopfari.TrySbomMediaType(string(f))
+	if err != nil {
 		return "application/json"
 	}
+	return s
 }
 
 func sbomBindingFromDescriptor(rd ResourceDescriptor) (SBOMBinding, bool, error) {
@@ -219,7 +214,11 @@ func ComputeCanonicalSBOMDigest(sbom CanonicalSBOM) (string, error) {
 	normalized.Schema = CanonicalSBOMSchema
 	normalized.CanonicalSHA256 = ""
 	normalized.RawSHA256 = ""
-	normalized.Packages = sortCanonicalPackages(sbom.Packages)
+	sortedPkgs, err := sortCanonicalPackages(sbom.Packages)
+	if err != nil {
+		return "", err
+	}
+	normalized.Packages = sortedPkgs
 	normalized.Properties = cloneStringMap(sbom.Properties)
 	b, err := canonicalJSON(normalized)
 	if err != nil {
@@ -230,7 +229,11 @@ func ComputeCanonicalSBOMDigest(sbom CanonicalSBOM) (string, error) {
 
 func finalizeCanonicalSBOM(sbom *CanonicalSBOM, raw []byte) error {
 	sbom.Schema = CanonicalSBOMSchema
-	sbom.Packages = sortCanonicalPackages(sbom.Packages)
+	sortedPkgs, err := sortCanonicalPackages(sbom.Packages)
+	if err != nil {
+		return err
+	}
+	sbom.Packages = sortedPkgs
 	if len(raw) > 0 {
 		sbom.RawSHA256 = sha256Hex(raw)
 	}
@@ -242,144 +245,186 @@ func finalizeCanonicalSBOM(sbom *CanonicalSBOM, raw []byte) error {
 	return nil
 }
 
-func sortCanonicalPackages(pkgs []CanonicalPackage) []CanonicalPackage {
+func toFariCanonPkg(p CanonicalPackage) (interopfari.CanonPkg, bool) {
+	digs, ok := mapToFariKV(p.Digests)
+	ok = ok && utf8.ValidString(p.ID) && utf8.ValidString(p.Name) && utf8.ValidString(p.Version) && utf8.ValidString(p.Kind) && utf8.ValidString(p.PURL) && utf8.ValidString(p.SHA256) && utf8.ValidString(p.Supplier)
+	return interopfari.CanonPkg{
+		Id: p.ID, Name: p.Name, Version: p.Version, Kind: p.Kind,
+		Purl: p.PURL, Sha256: p.SHA256, Supplier: p.Supplier, IsPrimary: p.IsPrimary, Digests: digs,
+	}, ok
+}
+
+func fromFariCanonPkgs(in []interopfari.CanonPkg) []CanonicalPackage {
+	out := make([]CanonicalPackage, len(in))
+	for i, p := range in {
+		out[i] = CanonicalPackage{
+			ID: p.Id, Name: p.Name, Version: p.Version, Kind: p.Kind,
+			PURL: p.Purl, SHA256: p.Sha256, Digests: fariKVToMap(p.Digests),
+			Supplier: p.Supplier, IsPrimary: p.IsPrimary,
+		}
+	}
+	return out
+}
+
+func parseDigestsKV(pairs []interopfari.KVItem) (map[string]string, string, error) {
+	if len(pairs) == 0 {
+		return nil, "", nil
+	}
+	digests := make(map[string]string, len(pairs))
+	for _, p := range pairs {
+		alg, hexVal, err := normalizeHexDigest(p.Key, p.Value)
+		if err != nil {
+			return nil, "", err
+		}
+		if prev, dup := digests[alg]; dup && prev != hexVal {
+			return nil, "", fromInteropErr("invalid", "conflicting hashes for "+alg)
+		}
+		digests[alg] = hexVal
+	}
+	return digests, digests["sha256"], nil
+}
+
+func recordSpeculumProp(props map[string]string, k, v string) error {
+	if _, dup := props[k]; dup {
+		return fromInteropErr("invalid", "duplicate property "+k)
+	}
+	props[k] = v
+	return nil
+}
+
+func boundedFariCanonPkg(p CanonicalPackage) (interopfari.CanonPkg, bool) {
+	fp, ok := toFariCanonPkg(p)
+	if len(fp.Digests) > 64 {
+		fp.Digests = nil
+		if v, ok := p.Digests["sha256"]; ok && p.SHA256 == "" {
+			fp.Digests = []interopfari.KVItem{{Key: "sha256", Value: v}}
+		}
+	}
+	return fp, ok
+}
+
+func sortCanonicalPackages(pkgs []CanonicalPackage) ([]CanonicalPackage, error) {
+	if len(pkgs) == 0 {
+		return make([]CanonicalPackage, 0), nil
+	}
+	if len(pkgs) > MaxSBOMElements {
+		return nil, wrapInvalid("SBOM package count %d exceeds %d", len(pkgs), MaxSBOMElements)
+	}
 	out := make([]CanonicalPackage, len(pkgs))
 	for i, p := range pkgs {
-		cp := p
-		cp.Digests = cloneStringMap(p.Digests)
-		if cp.SHA256 == "" && cp.Digests != nil {
-			cp.SHA256 = cp.Digests["sha256"]
+		fp, ok := boundedFariCanonPkg(p)
+		if !ok {
+			return nil, wrapInvalid("SBOM package[%d] contains invalid UTF-8", i)
 		}
-		out[i] = cp
+		norm, err := interopfari.TryNormalizeCanonPkgSha(fp)
+		if err != nil {
+			return nil, wrapInvalid("sort canonical packages: %v", err)
+		}
+		k := interopfari.CanonPkgSortKey{IsPrimary: norm.IsPrimary, Name: norm.Name, Version: norm.Version, Sha256: norm.Sha256, Purl: norm.Purl, Id: norm.Id}
+		if _, err := interopfari.TryCompareCanonPkgKeys(k, k); err != nil {
+			return nil, wrapInvalid("sort canonical packages: %v", err)
+		}
+		out[i] = p
+		out[i].SHA256 = norm.Sha256
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.IsPrimary != b.IsPrimary {
-			return a.IsPrimary
+	var sortErr error
+	slices.SortStableFunc(out, func(a, b CanonicalPackage) int {
+		if sortErr != nil {
+			return 0
 		}
-		if a.Name != b.Name {
-			return a.Name < b.Name
+		ka := interopfari.CanonPkgSortKey{IsPrimary: a.IsPrimary, Name: a.Name, Version: a.Version, Sha256: a.SHA256, Purl: a.PURL, Id: a.ID}
+		kb := interopfari.CanonPkgSortKey{IsPrimary: b.IsPrimary, Name: b.Name, Version: b.Version, Sha256: b.SHA256, Purl: b.PURL, Id: b.ID}
+		c, err := interopfari.TryCompareCanonPkgKeys(ka, kb)
+		if err != nil {
+			sortErr = wrapInvalid("sort canonical packages: %v", err)
+			return 0
 		}
-		if a.Version != b.Version {
-			return a.Version < b.Version
-		}
-		if a.SHA256 != b.SHA256 {
-			return a.SHA256 < b.SHA256
-		}
-		if a.PURL != b.PURL {
-			return a.PURL < b.PURL
-		}
-		return a.ID < b.ID
+		return int(c)
 	})
-	return out
+	if sortErr != nil {
+		return nil, sortErr
+	}
+	return out, nil
 }
 
 // BindSBOMToProvenance validates sbom against req's expected artifact digest,
 // provenance metadata, and environment claims, returning a canonical SBOMBinding.
 func BindSBOMToProvenance(sbom CanonicalSBOM, req ProvenanceBindingRequest) (SBOMBinding, error) {
-	if sbom.Schema != CanonicalSBOMSchema {
-		return SBOMBinding{}, wrapInvalid("unexpected canonical SBOM schema %q", sbom.Schema)
-	}
-	if err := speculum.ValidateSHA256(sbom.CanonicalSHA256); err != nil {
-		return SBOMBinding{}, wrapInvalid("canonical_sha256: %v", err)
-	}
 	wantCanon, err := ComputeCanonicalSBOMDigest(sbom)
 	if err != nil {
 		return SBOMBinding{}, err
 	}
-	if wantCanon != sbom.CanonicalSHA256 {
-		return SBOMBinding{}, wrapDigestMismatch("sbom canonical_sha256 %s != computed %s", sbom.CanonicalSHA256, wantCanon)
-	}
-	if len(sbom.Packages) == 0 {
-		return SBOMBinding{}, wrapMissing("SBOM contains zero packages/components")
-	}
-
-	var primaryPkg *CanonicalPackage
-	for i := range sbom.Packages {
-		if sbom.Packages[i].IsPrimary {
-			primaryPkg = &sbom.Packages[i]
-			break
-		}
-	}
-
-	var boundArtifactSHA string
-	if req.ExpectedArtifactSHA256 != "" {
-		if err := speculum.ValidateSHA256(req.ExpectedArtifactSHA256); err != nil {
-			return SBOMBinding{}, wrapInvalid("expected_artifact_sha256: %v", err)
-		}
-		if req.RequirePrimaryArtifact {
-			if primaryPkg == nil {
-				return SBOMBinding{}, wrapMissing("SBOM has no primary package/component to bind")
-			}
-			if primaryPkg.SHA256 != req.ExpectedArtifactSHA256 {
-				return SBOMBinding{}, wrapDigestMismatch("primary SBOM package sha256 %q != expected %s", primaryPkg.SHA256, req.ExpectedArtifactSHA256)
-			}
-			if req.ExpectedArtifactName != "" && primaryPkg.Name != req.ExpectedArtifactName {
-				return SBOMBinding{}, wrapInvalid("primary SBOM package name %q != expected %q", primaryPkg.Name, req.ExpectedArtifactName)
-			}
-			boundArtifactSHA = primaryPkg.SHA256
-		} else {
-			matched := false
-			for _, p := range sbom.Packages {
-				if p.SHA256 == req.ExpectedArtifactSHA256 && (req.ExpectedArtifactName == "" || p.Name == req.ExpectedArtifactName) {
-					matched = true
-					boundArtifactSHA = p.SHA256
-					break
-				}
-			}
-			if !matched {
-				return SBOMBinding{}, wrapDigestMismatch("no SBOM package matches artifact sha256 %s", req.ExpectedArtifactSHA256)
+	pkgs := make([]interopfari.CanonPkg, len(sbom.Packages))
+	utf8OK := true
+	for i, p := range sbom.Packages {
+		fp, ok := boundedFariCanonPkg(p)
+		if ok && fp.Sha256 == "" {
+			if norm, nErr := interopfari.TryNormalizeCanonPkgSha(fp); nErr != nil {
+				return SBOMBinding{}, wrapInvalid("bind SBOM: %v", nErr)
+			} else {
+				fp = norm
 			}
 		}
-	} else if primaryPkg != nil && primaryPkg.SHA256 != "" {
-		boundArtifactSHA = primaryPkg.SHA256
+		pkgs[i] = fp
+		utf8OK = utf8OK && ok
 	}
-
-	props := extractSpeculumProperties(sbom.Properties)
-	if err := checkPropertyMatch(props, "speculum:source_revision", req.ExpectedSourceRevision, req.RequireSpeculumProperties, false); err != nil {
-		return SBOMBinding{}, err
-	}
-	if err := checkPropertyMatch(props, "speculum:recipe_digest", req.ExpectedRecipeDigest, req.RequireSpeculumProperties, true); err != nil {
-		return SBOMBinding{}, err
-	}
-	if err := checkPropertyMatch(props, "speculum:method", req.ExpectedMethod, false, false); err != nil {
-		return SBOMBinding{}, err
-	}
-	if err := checkPropertyMatch(props, "speculum:method_policy_sha256", req.ExpectedMethodPolicySHA256, false, true); err != nil {
-		return SBOMBinding{}, err
-	}
-
-	envClaims := SBOMEnvironmentClaims(sbom)
-	envMap := make(map[string]string, len(envClaims))
-	for _, c := range envClaims {
-		envMap[c.Key] = c.Value
-	}
-	for k, wantVal := range req.ExpectedEnv {
-		if err := validateCleanText("expected_env.key", k, speculum.MaxLabelBytes, false); err != nil {
-			return SBOMBinding{}, err
-		}
-		if gotVal, ok := envMap[k]; ok && gotVal != wantVal {
-			return SBOMBinding{}, wrapInvalid("SBOM environment claim %q=%q != expected %q", k, gotVal, wantVal)
+	specFull := make(map[string]string)
+	propsOK := true
+	for k, v := range sbom.Properties {
+		propsOK = propsOK && utf8.ValidString(k) && utf8.ValidString(v)
+		if strings.HasPrefix(k, "speculum:") {
+			specFull[k] = v
 		}
 	}
-
-	primaryName := ""
-	if primaryPkg != nil {
-		primaryName = primaryPkg.Name
+	coreProps := specFull
+	if len(specFull) > 512 {
+		coreProps = make(map[string]string)
+		for _, k := range []string{"speculum:source_revision", "speculum:recipe_digest", "speculum:method", "speculum:method_policy_sha256", "speculum:goos", "speculum:goarch", "speculum:compiler_digest", "speculum:toolchain_digest", "speculum:sysroot_digest"} {
+			if v, ok := specFull[k]; ok {
+				coreProps[k] = v
+			}
+		}
+		for ek := range req.ExpectedEnv {
+			if v, ok := specFull["speculum:env:"+ek]; ok && len(coreProps) < 512 {
+				coreProps["speculum:env:"+ek] = v
+			}
+		}
+	}
+	allProps, propsEncOK := mapToFariKV(coreProps)
+	expEnv, envOK := mapToFariKV(req.ExpectedEnv)
+	utf8OK = utf8OK && propsOK && propsEncOK && envOK
+	fReq := interopfari.BindSBOMReq{
+		ExpectedArtifactSha256: req.ExpectedArtifactSHA256, ExpectedArtifactName: req.ExpectedArtifactName,
+		RequirePrimary: req.RequirePrimaryArtifact, ExpectedSourceRev: req.ExpectedSourceRevision,
+		ExpectedRecipeDigest: req.ExpectedRecipeDigest, ExpectedMethod: req.ExpectedMethod,
+		ExpectedMethodPolicySha256: req.ExpectedMethodPolicySHA256,
+		RequireSpeculumProps:       req.RequireSpeculumProperties, ExpectedEnv: expEnv,
+	}
+	res, ferr := interopfari.TryBindSbomToProvenanceCore(sbom.Schema, sbom.CanonicalSHA256, wantCanon, pkgs, allProps, fReq, utf8OK)
+	if ferr != nil {
+		return SBOMBinding{}, wrapInvalid("%v", ferr)
+	}
+	if !res.Ok {
+		return SBOMBinding{}, fromInteropErr(res.Kind, res.Message)
+	}
+	var envClaims []EnvClaim
+	if len(specFull) > 512 {
+		envClaims = SBOMEnvironmentClaims(sbom)
+	} else if len(res.EnvClaims) > 0 {
+		envClaims = make([]EnvClaim, len(res.EnvClaims))
+		for i, c := range res.EnvClaims {
+			envClaims[i] = EnvClaim{Key: c.Key, Value: c.Value}
+		}
+	}
+	if len(specFull) <= 512 {
+		specFull = fariKVToMap(res.SpeculumProps)
 	}
 	return SBOMBinding{
-		Schema:              SBOMBindingSchema,
-		Format:              sbom.Format,
-		SpecVersion:         sbom.SpecVersion,
-		DocumentID:          sbom.DocumentID,
-		Name:                sbom.Name,
-		CanonicalSHA256:     sbom.CanonicalSHA256,
-		RawSHA256:           sbom.RawSHA256,
-		PackageCount:        len(sbom.Packages),
-		PrimaryPackage:      primaryName,
-		BoundArtifactSHA256: boundArtifactSHA,
-		SpeculumProperties:  props,
-		EnvironmentClaims:   envClaims,
+		Schema: SBOMBindingSchema, Format: sbom.Format, SpecVersion: sbom.SpecVersion,
+		DocumentID: sbom.DocumentID, Name: sbom.Name, CanonicalSHA256: sbom.CanonicalSHA256,
+		RawSHA256: sbom.RawSHA256, PackageCount: len(sbom.Packages), PrimaryPackage: res.PrimaryName,
+		BoundArtifactSHA256: res.BoundArtifactSha256, SpeculumProperties: specFull,
+		EnvironmentClaims: envClaims,
 	}, nil
 }
 
@@ -409,84 +454,31 @@ func BindSBOMBytesToAttestation(raw []byte, att speculum.Attestation, req Proven
 }
 
 // SBOMEnvironmentClaims extracts sorted Speculum environment claims from
-// sbom.Properties (keys prefixed with "speculum:env:" plus standard toolchain
-// keys like "speculum:goos", "speculum:goarch", "speculum:compiler_digest",
-// "speculum:toolchain_digest", "speculum:sysroot_digest").
+// sbom.Properties.
 func SBOMEnvironmentClaims(sbom CanonicalSBOM) []EnvClaim {
 	if len(sbom.Properties) == 0 {
 		return nil
 	}
-	claimsMap := make(map[string]string)
+	byKey := make(map[string]string)
 	for k, v := range sbom.Properties {
-		switch {
-		case strings.HasPrefix(k, "speculum:env:"):
-			envKey := strings.TrimPrefix(k, "speculum:env:")
-			if envKey != "" {
-				claimsMap[envKey] = v
-			}
-		case k == "speculum:goos":
-			claimsMap["GOOS"] = v
-		case k == "speculum:goarch":
-			claimsMap["GOARCH"] = v
-		case k == "speculum:compiler_digest":
-			claimsMap["compiler_digest"] = v
-		case k == "speculum:toolchain_digest":
-			claimsMap["toolchain_digest"] = v
-		case k == "speculum:sysroot_digest":
-			claimsMap["sysroot_digest"] = v
+		if !strings.HasPrefix(k, "speculum:") || !utf8.ValidString(k) {
+			continue
 		}
+		mk, err := interopfari.TryMapEnvPropKey(k)
+		if err != nil || mk == "" {
+			continue
+		}
+		byKey[mk] = v
 	}
-	if len(claimsMap) == 0 {
+	if len(byKey) == 0 {
 		return nil
 	}
-	keys := make([]string, 0, len(claimsMap))
-	for k := range claimsMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([]EnvClaim, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, EnvClaim{Key: k, Value: claimsMap[k]})
+	keys := sortedMapKeys(byKey)
+	out := make([]EnvClaim, len(keys))
+	for i, k := range keys {
+		out[i] = EnvClaim{Key: k, Value: byKey[k]}
 	}
 	return out
-}
-
-func extractSpeculumProperties(all map[string]string) map[string]string {
-	if len(all) == 0 {
-		return nil
-	}
-	out := make(map[string]string)
-	for k, v := range all {
-		if strings.HasPrefix(k, "speculum:") {
-			out[k] = v
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func checkPropertyMatch(props map[string]string, key, expected string, required, isSHA256 bool) error {
-	val, exists := props[key]
-	if !exists {
-		if required && expected != "" {
-			return wrapMissing("SBOM missing required %s property", key)
-		}
-		return nil
-	}
-	if isSHA256 {
-		if err := speculum.ValidateSHA256(val); err != nil {
-			return wrapInvalid("SBOM property %s invalid sha256: %v", key, err)
-		}
-	}
-	if expected != "" && val != expected {
-		if isSHA256 {
-			return wrapDigestMismatch("SBOM property %s=%s != expected %s", key, val, expected)
-		}
-		return wrapInvalid("SBOM property %s=%q != expected %q", key, val, expected)
-	}
-	return nil
 }
 
 func buildSpeculumPropertiesFromInput(input ProvenanceInput) map[string]string {
@@ -535,29 +527,15 @@ func sortedMapKeys(m map[string]string) []string {
 }
 
 func validateSBOMPackageEntry(label string, p CanonicalPackage) error {
-	if err := validateCleanText(label+".name", p.Name, MaxNameBytes, false); err != nil {
-		return err
+	fp, ok := toFariCanonPkg(p)
+	res, err := interopfari.TryValidateSbomPackageEntry(label, fp, ok)
+	if err != nil {
+		return wrapInvalid("%s: %v", label, err)
 	}
-	if err := validateCleanText(label+".version", p.Version, MaxNameBytes, true); err != nil {
-		return err
-	}
-	if err := validateCleanText(label+".purl", p.PURL, MaxPropertyValueBytes, true); err != nil {
-		return err
-	}
-	if p.SHA256 != "" {
-		if err := speculum.ValidateSHA256(p.SHA256); err != nil {
-			return wrapInvalid("%s sha256: %v", label, err)
-		}
+	if !res.Ok {
+		return fromInteropErr(res.Kind, res.Message)
 	}
 	return nil
-}
-
-func normalizeDigestEntry(label, alg, val string) (string, string, error) {
-	normAlg, normHex, err := normalizeHexDigest(alg, val)
-	if err != nil {
-		return "", "", fmt.Errorf("%s: %w", label, err)
-	}
-	return normAlg, normHex, nil
 }
 
 func deterministicPkgSuffix(p CanonicalPackage) string {

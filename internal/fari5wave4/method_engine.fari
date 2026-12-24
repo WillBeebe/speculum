@@ -1,0 +1,1253 @@
+fari 5
+
+export application speculum_method_engine
+
+profile
+    name "speculum_method_engine"
+    max_loop_steps 2097152
+    max_alloc_bytes 134217728
+    max_call_depth 48
+    allow_float64 true
+    float_nan canonical
+    float_inf allow
+    float_rounding half_even
+end
+
+export type F64 = Float64<canonical, allow, half_even>
+
+export record ErrResult
+    ok: Bool
+    code: Utf8<0, 32>
+    message: Utf8<0, 512>
+end
+
+export record StrListResult
+    ok: Bool
+    message: Utf8<0, 512>
+    items: Seq<Utf8<0, 256>, 0, 256>
+end
+
+export record PolicyIn
+    schema: Utf8<0, 128>
+    method: Utf8<0, 64>
+    has_structural: Bool
+    structural_canon: Utf8<0, 64>
+    structural_drift: Seq<Utf8<0, 256>, 0, 512>
+    has_behavioral: Bool
+    beh_input_sha: Utf8<0, 128>
+    beh_trace_schema: Utf8<0, 512>
+    beh_req_exit: Bool
+    has_numerical: Bool
+    num_max_abs: F64
+    num_max_rel: F64
+    num_ulp: UInt64
+    num_nan_policy: Utf8<0, 64>
+    has_statistical: Bool
+    stat_min_samples: Int64
+    stat_metric: Utf8<0, 64>
+    stat_alpha: F64
+    stat_max_delta: F64
+    stat_margin: F64
+    has_environment: Bool
+    env_goos: Utf8<0, 128>
+    env_goarch: Utf8<0, 128>
+    env_compiler: Utf8<0, 128>
+    env_toolchain: Utf8<0, 128>
+    env_sysroot: Utf8<0, 128>
+    env_allowed: Seq<Utf8<0, 256>, 0, 512>
+    has_provenance: Bool
+    prov_slsa: Bool
+    prov_intoto: Bool
+    prov_sbom: Bool
+    prov_builders: Seq<Utf8<0, 256>, 0, 512>
+end
+
+export record PolicyCanonResult
+    ok: Bool
+    unsupported_canon: Bool
+    message: Utf8<0, 512>
+    schema: Utf8<0, 128>
+    nan_policy: Utf8<0, 64>
+    norm_max_abs: F64
+    norm_max_rel: F64
+    norm_alpha: F64
+    norm_max_delta: F64
+    norm_margin: F64
+    sorted_list: Seq<Utf8<0, 256>, 0, 256>
+end
+
+export record MetricItem
+    name: Utf8<0, 256>
+    value: F64
+end
+
+export record EnvClaimItem
+    key: Utf8<0, 256>
+    value: Utf8<0, 2048>
+end
+
+export record MetricsValidResult
+    ok: Bool
+    message: Utf8<0, 512>
+    items: Seq<MetricItem, 0, 1024>
+end
+
+export record EnvClaimsValidResult
+    ok: Bool
+    message: Utf8<0, 512>
+    items: Seq<EnvClaimItem, 0, 512>
+end
+
+export record CompareMetricsResult
+    outcome: Utf8<0, 32>
+    matched: Bool
+    inconclusive: Bool
+    eq_key: Utf8<0, 128>
+    detail: Utf8<0, 512>
+    delta_names: Seq<Utf8<0, 256>, 0, 1024>
+    delta_vals: Seq<F64, 0, 1024>
+end
+
+export record ExactClusterItem
+    key: Utf8<0, 256>
+    builders: Seq<Utf8<0, 256>, 0, 256>
+end
+
+export record ExactClusterResult
+    clusters: Seq<ExactClusterItem, 0, 256>
+    has_conflict: Bool
+end
+
+export record CliqueResult
+    ok: Bool
+    message: Utf8<0, 256>
+    cliques: Seq<Seq<Int64, 0, 128>, 0, 4096>
+end
+
+record BKFrame
+    r: Seq<Int64, 0, 128>
+    p: Seq<Int64, 0, 128>
+    x: Seq<Int64, 0, 128>
+    cand: Seq<Int64, 0, 128>
+    ci: UInt64
+end
+
+# ---------------------------------------------------------------------------
+# Helpers & Comparators
+# ---------------------------------------------------------------------------
+
+pure fn concat_512(a: Utf8<0, 512>, b: Utf8<0, 512>) -> Utf8<0, 512>
+    let r: Result<Utf8<0, 512>, Unit> = a.concat(b)
+    match r
+        Ok(v) -> v
+        Err(_) -> a
+    end
+end
+
+pure fn append_s256(xs: Seq<Utf8<0, 256>, 0, 256>, v: Utf8<0, 256>) -> Seq<Utf8<0, 256>, 0, 256>
+    let r: Result<Seq<Utf8<0, 256>, 0, 256>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_s256_1024(xs: Seq<Utf8<0, 256>, 0, 1024>, v: Utf8<0, 256>) -> Seq<Utf8<0, 256>, 0, 1024>
+    let r: Result<Seq<Utf8<0, 256>, 0, 1024>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_f64_1024(xs: Seq<F64, 0, 1024>, v: F64) -> Seq<F64, 0, 1024>
+    let r: Result<Seq<F64, 0, 1024>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_metric(xs: Seq<MetricItem, 0, 1024>, v: MetricItem) -> Seq<MetricItem, 0, 1024>
+    let r: Result<Seq<MetricItem, 0, 1024>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_env(xs: Seq<EnvClaimItem, 0, 512>, v: EnvClaimItem) -> Seq<EnvClaimItem, 0, 512>
+    let r: Result<Seq<EnvClaimItem, 0, 512>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_i64_128(xs: Seq<Int64, 0, 128>, v: Int64) -> Seq<Int64, 0, 128>
+    let r: Result<Seq<Int64, 0, 128>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_clique(xs: Seq<Seq<Int64, 0, 128>, 0, 4096>, v: Seq<Int64, 0, 128>) -> Seq<Seq<Int64, 0, 128>, 0, 4096>
+    let r: Result<Seq<Seq<Int64, 0, 128>, 0, 4096>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_frame(xs: Seq<BKFrame, 0, 1024>, v: BKFrame) -> Seq<BKFrame, 0, 1024>
+    let r: Result<Seq<BKFrame, 0, 1024>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn slice_frames(xs: Seq<BKFrame, 0, 1024>, lo: UInt64, hi: UInt64) -> Seq<BKFrame, 0, 1024>
+    let r: Result<Seq<BKFrame, 0, 1024>, Unit> = xs.slice(lo, hi)
+    match r
+        Ok(out) -> out
+        Err(_) -> []
+    end
+end
+
+pure fn append_cluster(xs: Seq<ExactClusterItem, 0, 256>, v: ExactClusterItem) -> Seq<ExactClusterItem, 0, 256>
+    let r: Result<Seq<ExactClusterItem, 0, 256>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn set_add_256(s: Set<Utf8<0, 256>, 256>, x: Utf8<0, 256>) -> Set<Utf8<0, 256>, 256>
+    let r: Result<Set<Utf8<0, 256>, 256>, Unit> = s.add(x)
+    match r
+        Ok(out) -> out
+        Err(_) -> s
+    end
+end
+
+pure fn cmp_s256(a: Utf8<0, 256>, b: Utf8<0, 256>) -> Int8
+    let na: UInt64 = a.byte_len()
+    let nb: UInt64 = b.byte_len()
+    let lim: UInt64 = if na < nb then na else nb end
+    repeat max_iters 257 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= lim then
+            if na < nb then break -1i8 else if na > nb then break 1i8 else break 0i8 end end
+        end
+        let ba: UInt8 = a.byte_at(cur_i).unwrap_or(0u8)
+        let bb: UInt8 = b.byte_at(cur_i).unwrap_or(0u8)
+        if ba < bb then break -1i8 end
+        if ba > bb then break 1i8 end
+        continue(cur_i + 1u64)
+    end
+end
+
+pure fn cmp_metric(a: MetricItem, b: MetricItem) -> Int8
+    cmp_s256(a.name, b.name)
+end
+
+pure fn cmp_env(a: EnvClaimItem, b: EnvClaimItem) -> Int8
+    cmp_s256(a.key, b.key)
+end
+
+pure fn cmp_cluster(a: ExactClusterItem, b: ExactClusterItem) -> Int8
+    let na: UInt64 = a.builders.len()
+    let nb: UInt64 = b.builders.len()
+    if na != nb then
+        if na > nb then
+            return -1i8
+        else
+            return 1i8
+        end
+    end
+    let kc: Int8 = cmp_s256(a.key, b.key)
+    if kc != 0i8 then
+        return kc
+    end
+    repeat max_iters 257 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= na then
+            break 0i8
+        end
+        let c: Int8 = cmp_s256(a.builders.get(cur_i).unwrap_or(""), b.builders.get(cur_i).unwrap_or(""))
+        if c != 0i8 then
+            break c
+        end
+        continue(cur_i + 1u64)
+    end
+end
+
+# ---------------------------------------------------------------------------
+# Spec: Kinds, CleanText, SHA256, DriftPattern, CanonicalStringList, Policy
+# ---------------------------------------------------------------------------
+
+export pure fn is_valid_kind(k: Utf8<0, 64>) -> Bool
+    str_eq(k, "byte") || str_eq(k, "structural") || str_eq(k, "behavioral") || str_eq(k, "numerical") || str_eq(k, "statistical") || str_eq(k, "environment") || str_eq(k, "provenance")
+end
+
+export pure fn normalize_zero_float(f: F64) -> F64
+    if f == 0.0 then 0.0 else f end
+end
+
+export pure fn validate_sha256(field: Utf8<0, 64>, s: Utf8<0, 128>) -> ErrResult
+    let n: UInt64 = s.byte_len()
+    if n != 64u64 then
+        return ErrResult { ok: false, code: "invalid", message: concat_512(field, " must be 64 lowercase hex characters") }
+    end
+    let ok: Bool = repeat max_iters 65 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= 64u64 then
+            break true
+        end
+        let c: UInt8 = s.byte_at(cur_i).unwrap_or(0u8)
+        let is_hex: Bool = (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8)
+        if !is_hex then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+    if !ok then
+        return ErrResult { ok: false, code: "invalid", message: concat_512(field, " must contain only lowercase hex characters") }
+    end
+    ErrResult { ok: true, code: "", message: "" }
+end
+
+export pure fn validate_clean_text(field: Utf8<0, 64>, s: Utf8<0, 2048>, max_len: UInt64, utf8_ok: Bool) -> ErrResult
+    let n: UInt64 = s.byte_len()
+    if n == 0u64 then
+        return ErrResult { ok: false, code: "invalid", message: concat_512(field, " must not be empty") }
+    end
+    if n > max_len then
+        return ErrResult { ok: false, code: "invalid", message: concat_512(field, " exceeds max bytes") }
+    end
+    if !utf8_ok then
+        return ErrResult { ok: false, code: "invalid", message: concat_512(field, " must be valid UTF-8") }
+    end
+    if !str_eq(s.trim(), s) then
+        return ErrResult { ok: false, code: "invalid", message: concat_512(field, " must not have leading/trailing whitespace") }
+    end
+    let slen: UInt64 = s.scalar_len()
+    let ok_ctrl: Bool = repeat max_iters 2049 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= slen then
+            break true
+        end
+        let r: UInt32 = s.scalar_at(cur_i).unwrap_or(0u32)
+        if r < 32u32 || (r >= 127u32 && r <= 159u32) then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+    if !ok_ctrl then
+        return ErrResult { ok: false, code: "invalid", message: concat_512(field, " contains control characters") }
+    end
+    ErrResult { ok: true, code: "", message: "" }
+end
+
+export pure fn matches_drift_pattern(name: Utf8<0, 256>, patterns: Seq<Utf8<0, 256>, 0, 256>) -> Bool
+    let np: UInt64 = patterns.len()
+    repeat max_iters 257 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= np then
+            break false
+        end
+        let p: Utf8<0, 256> = patterns.get(cur_i).unwrap_or("")
+        let plen: UInt64 = p.byte_len()
+        let hit: Bool = if plen > 0u64 && p.ends_with("*") then
+            let pref: Utf8<0, 256> = p.byte_slice(0u64, plen - 1u64)
+            name.starts_with(pref)
+        else
+            str_eq(name, p)
+        end
+        if hit then
+            break true
+        end
+        continue(cur_i + 1u64)
+    end
+end
+
+export pure fn canonical_string_list(field: Utf8<0, 64>, items: Seq<Utf8<0, 256>, 0, 512>, all_utf8_ok: Bool) -> StrListResult
+    let n: UInt64 = items.len()
+    if n == 0u64 then
+        return StrListResult { ok: true, message: "", items: [] }
+    end
+    if n > 256u64 then
+        return StrListResult { ok: false, message: concat_512(field, " length exceeds max 256"), items: [] }
+    end
+    if !all_utf8_ok then
+        return StrListResult { ok: false, message: concat_512(field, " must be valid UTF-8"), items: [] }
+    end
+    let init_cp: Seq<Utf8<0, 256>, 0, 256> = []
+    let chk: (Bool, Utf8<0, 512>, Seq<Utf8<0, 256>, 0, 256>) = repeat max_iters 257 with i: UInt64 = 0u64, acc: Seq<Utf8<0, 256>, 0, 256> = init_cp
+        let cur_i: UInt64 = i
+        let cur_acc: Seq<Utf8<0, 256>, 0, 256> = acc
+        if cur_i >= n then
+            break (true, "", cur_acc)
+        end
+        let s: Utf8<0, 256> = items.get(cur_i).unwrap_or("")
+        let v: ErrResult = validate_clean_text(field, s, 256u64, true)
+        if !v.ok then
+            break (false, v.message, [])
+        end
+        continue(cur_i + 1u64, append_s256(cur_acc, s))
+    end
+    if !chk.0 then
+        return StrListResult { ok: false, message: chk.1, items: [] }
+    end
+    let sorted: Seq<Utf8<0, 256>, 0, 256> = chk.2.sort(cmp_s256)
+    let dup: Bool = repeat max_iters 257 with i: UInt64 = 1u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break false
+        end
+        if str_eq(sorted.get(cur_i).unwrap_or(""), sorted.get(cur_i - 1u64).unwrap_or("")) then
+            break true
+        end
+        continue(cur_i + 1u64)
+    end
+    if dup then
+        return StrListResult { ok: false, message: concat_512("duplicate entry in ", field), items: [] }
+    end
+    StrListResult { ok: true, message: "", items: sorted }
+end
+
+pure fn pol_err(msg: Utf8<0, 512>, unsup_canon: Bool) -> PolicyCanonResult
+    PolicyCanonResult {
+        ok: false, unsupported_canon: unsup_canon, message: msg, schema: "", nan_policy: "",
+        norm_max_abs: 0.0, norm_max_rel: 0.0, norm_alpha: 0.0, norm_max_delta: 0.0, norm_margin: 0.0, sorted_list: []
+    }
+end
+
+export pure fn canonicalize_policy(p: PolicyIn, texts_utf8_ok: Bool) -> PolicyCanonResult
+    let schema: Utf8<0, 128> = if p.schema.byte_len() == 0u64 then "speculum/method-policy/v1" else p.schema end
+    if !str_eq(schema, "speculum/method-policy/v1") then
+        return pol_err("unexpected schema", false)
+    end
+    if !is_valid_kind(p.method) then
+        return pol_err("unsupported method", false)
+    end
+    if !str_eq(p.method, "structural") && p.has_structural then
+        return pol_err("structural rule not allowed for method", false)
+    end
+    if !str_eq(p.method, "behavioral") && p.has_behavioral then
+        return pol_err("behavioral rule not allowed for method", false)
+    end
+    if !str_eq(p.method, "numerical") && p.has_numerical then
+        return pol_err("numerical rule not allowed for method", false)
+    end
+    if !str_eq(p.method, "statistical") && p.has_statistical then
+        return pol_err("statistical rule not allowed for method", false)
+    end
+    if !str_eq(p.method, "environment") && p.has_environment then
+        return pol_err("environment rule not allowed for method", false)
+    end
+    if !str_eq(p.method, "provenance") && p.has_provenance then
+        return pol_err("provenance rule not allowed for method", false)
+    end
+    if str_eq(p.method, "byte") then
+        return PolicyCanonResult {
+            ok: true, unsupported_canon: false, message: "", schema: schema, nan_policy: "",
+            norm_max_abs: 0.0, norm_max_rel: 0.0, norm_alpha: 0.0, norm_max_delta: 0.0, norm_margin: 0.0, sorted_list: []
+        }
+    end
+    if str_eq(p.method, "structural") then
+        if !p.has_structural then
+            return pol_err("structural policy requires structural rule", false)
+        end
+        let c_ok: Bool = str_eq(p.structural_canon, "json-canon") || str_eq(p.structural_canon, "archive-manifest") || str_eq(p.structural_canon, "elf-sections")
+        if !c_ok then
+            return pol_err("unsupported structural canonicalizer", true)
+        end
+        let sl: StrListResult = canonical_string_list("allowed_drift_fields", p.structural_drift, texts_utf8_ok)
+        if !sl.ok then
+            return pol_err(sl.message, false)
+        end
+        return PolicyCanonResult {
+            ok: true, unsupported_canon: false, message: "", schema: schema, nan_policy: "",
+            norm_max_abs: 0.0, norm_max_rel: 0.0, norm_alpha: 0.0, norm_max_delta: 0.0, norm_margin: 0.0, sorted_list: sl.items
+        }
+    end
+    if str_eq(p.method, "behavioral") then
+        if !p.has_behavioral then
+            return pol_err("behavioral policy requires behavioral rule", false)
+        end
+        if p.beh_input_sha.byte_len() > 0u64 then
+            let v: ErrResult = validate_sha256("input_vector_sha256", p.beh_input_sha)
+            if !v.ok then
+                return pol_err(v.message, false)
+            end
+        end
+        if p.beh_trace_schema.byte_len() > 0u64 then
+            let v: ErrResult = validate_clean_text("expected_trace_schema", p.beh_trace_schema, 256u64, texts_utf8_ok)
+            if !v.ok then
+                return pol_err(v.message, false)
+            end
+        end
+        return PolicyCanonResult {
+            ok: true, unsupported_canon: false, message: "", schema: schema, nan_policy: "",
+            norm_max_abs: 0.0, norm_max_rel: 0.0, norm_alpha: 0.0, norm_max_delta: 0.0, norm_margin: 0.0, sorted_list: []
+        }
+    end
+    if str_eq(p.method, "numerical") then
+        if !p.has_numerical then
+            return pol_err("numerical policy requires numerical tolerance", false)
+        end
+        if is_nan(p.num_max_abs) || is_inf(p.num_max_abs) || p.num_max_abs < 0.0 then
+            return pol_err("max_abs_error must be finite and >= 0", false)
+        end
+        if is_nan(p.num_max_rel) || is_inf(p.num_max_rel) || p.num_max_rel < 0.0 then
+            return pol_err("max_rel_error must be finite and >= 0", false)
+        end
+        let np: Utf8<0, 64> = if p.num_nan_policy.byte_len() == 0u64 then "reject" else p.num_nan_policy end
+        if !str_eq(np, "reject") && !str_eq(np, "exact_position") then
+            return pol_err("unsupported nan_inf_policy", false)
+        end
+        return PolicyCanonResult {
+            ok: true, unsupported_canon: false, message: "", schema: schema, nan_policy: np,
+            norm_max_abs: normalize_zero_float(p.num_max_abs), norm_max_rel: normalize_zero_float(p.num_max_rel),
+            norm_alpha: 0.0, norm_max_delta: 0.0, norm_margin: 0.0, sorted_list: []
+        }
+    end
+    if str_eq(p.method, "statistical") then
+        if !p.has_statistical then
+            return pol_err("statistical policy requires statistical tolerance", false)
+        end
+        if p.stat_min_samples < 1i64 then
+            return pol_err("min_samples must be >= 1", false)
+        end
+        let m_ok: Bool = str_eq(p.stat_metric, "mean_ci") || str_eq(p.stat_metric, "ks_stat") || str_eq(p.stat_metric, "wasserstein") || str_eq(p.stat_metric, "pass_rate_delta")
+        if !m_ok then
+            return pol_err("unsupported statistical metric", false)
+        end
+        if is_nan(p.stat_alpha) || is_inf(p.stat_alpha) || p.stat_alpha <= 0.0 || p.stat_alpha >= 1.0 then
+            return pol_err("alpha must be in (0, 1)", false)
+        end
+        if is_nan(p.stat_max_delta) || is_inf(p.stat_max_delta) || p.stat_max_delta < 0.0 then
+            return pol_err("max_delta must be finite and >= 0", false)
+        end
+        if is_nan(p.stat_margin) || is_inf(p.stat_margin) || p.stat_margin < 0.0 then
+            return pol_err("indeterminate_margin must be finite and >= 0", false)
+        end
+        return PolicyCanonResult {
+            ok: true, unsupported_canon: false, message: "", schema: schema, nan_policy: "",
+            norm_max_abs: 0.0, norm_max_rel: 0.0,
+            norm_alpha: normalize_zero_float(p.stat_alpha), norm_max_delta: normalize_zero_float(p.stat_max_delta),
+            norm_margin: normalize_zero_float(p.stat_margin), sorted_list: []
+        }
+    end
+    if str_eq(p.method, "environment") then
+        if !p.has_environment then
+            return pol_err("environment policy requires environment pins", false)
+        end
+        if p.env_goos.byte_len() > 0u64 then
+            let v: ErrResult = validate_clean_text("goos", p.env_goos, 64u64, texts_utf8_ok)
+            if !v.ok then
+                return pol_err(v.message, false)
+            end
+        end
+        if p.env_goarch.byte_len() > 0u64 then
+            let v: ErrResult = validate_clean_text("goarch", p.env_goarch, 64u64, texts_utf8_ok)
+            if !v.ok then
+                return pol_err(v.message, false)
+            end
+        end
+        if p.env_compiler.byte_len() > 0u64 then
+            let v: ErrResult = validate_sha256("compiler_digest", p.env_compiler)
+            if !v.ok then
+                return pol_err(v.message, false)
+            end
+        end
+        if p.env_toolchain.byte_len() > 0u64 then
+            let v: ErrResult = validate_sha256("toolchain_digest", p.env_toolchain)
+            if !v.ok then
+                return pol_err(v.message, false)
+            end
+        end
+        if p.env_sysroot.byte_len() > 0u64 then
+            let v: ErrResult = validate_sha256("sysroot_digest", p.env_sysroot)
+            if !v.ok then
+                return pol_err(v.message, false)
+            end
+        end
+        let sl: StrListResult = canonical_string_list("allowed_env_vars", p.env_allowed, texts_utf8_ok)
+        if !sl.ok then
+            return pol_err(sl.message, false)
+        end
+        let no_pins: Bool = p.env_goos.byte_len() == 0u64 && p.env_goarch.byte_len() == 0u64 && p.env_compiler.byte_len() == 0u64 && p.env_toolchain.byte_len() == 0u64 && p.env_sysroot.byte_len() == 0u64 && sl.items.len() == 0u64
+        if no_pins then
+            return pol_err("environment pins must specify at least one pin", false)
+        end
+        return PolicyCanonResult {
+            ok: true, unsupported_canon: false, message: "", schema: schema, nan_policy: "",
+            norm_max_abs: 0.0, norm_max_rel: 0.0, norm_alpha: 0.0, norm_max_delta: 0.0, norm_margin: 0.0, sorted_list: sl.items
+        }
+    end
+    # provenance
+    if !p.has_provenance then
+        return pol_err("provenance policy requires provenance pins", false)
+    end
+    let sl: StrListResult = canonical_string_list("allowed_builder_ids", p.prov_builders, texts_utf8_ok)
+    if !sl.ok then
+        return pol_err(sl.message, false)
+    end
+    if !p.prov_slsa && !p.prov_intoto && !p.prov_sbom && sl.items.len() == 0u64 then
+        return pol_err("provenance pins must enforce at least one requirement", false)
+    end
+    PolicyCanonResult {
+        ok: true, unsupported_canon: false, message: "", schema: schema, nan_policy: "",
+        norm_max_abs: 0.0, norm_max_rel: 0.0, norm_alpha: 0.0, norm_max_delta: 0.0, norm_margin: 0.0, sorted_list: sl.items
+    }
+end
+
+# ---------------------------------------------------------------------------
+# Verify: Metrics, EnvClaims, Numerical & Statistical Comparison, Clustering,
+#         Iterative Bron-Kerbosch with Pivoting
+# ---------------------------------------------------------------------------
+
+export pure fn validate_metrics(field: Utf8<0, 64>, items: Seq<MetricItem, 0, 1025>, allow_nonfinite: Bool, names_utf8_ok: Bool) -> MetricsValidResult
+    let n: UInt64 = items.len()
+    if n == 0u64 then
+        return MetricsValidResult { ok: false, message: concat_512(field, " must not be empty"), items: [] }
+    end
+    if n > 1024u64 then
+        return MetricsValidResult { ok: false, message: concat_512(field, " exceeds 1024 metrics"), items: [] }
+    end
+    if !names_utf8_ok then
+        return MetricsValidResult { ok: false, message: concat_512(field, ".name must be valid UTF-8"), items: [] }
+    end
+    let init_acc: Seq<MetricItem, 0, 1024> = []
+    let chk: (Bool, Utf8<0, 512>, Seq<MetricItem, 0, 1024>) = repeat max_iters 1025 with i: UInt64 = 0u64, acc: Seq<MetricItem, 0, 1024> = init_acc
+        let cur_i: UInt64 = i
+        let cur_acc: Seq<MetricItem, 0, 1024> = acc
+        if cur_i >= n then
+            break (true, "", cur_acc)
+        end
+        let it: MetricItem = items.get(cur_i).unwrap_or(MetricItem { name: "", value: 0.0 })
+        let v: ErrResult = validate_clean_text(field, it.name, 128u64, true)
+        if !v.ok then
+            break (false, v.message, [])
+        end
+        let nonfin: Bool = is_nan(it.value) || is_inf(it.value)
+        if !allow_nonfinite && nonfin then
+            break (false, concat_512(field, " value must be finite"), [])
+        end
+        let nv: F64 = if nonfin then it.value else normalize_zero_float(it.value) end
+        continue(cur_i + 1u64, append_metric(cur_acc, MetricItem { name: it.name, value: nv }))
+    end
+    if !chk.0 then
+        return MetricsValidResult { ok: false, message: chk.1, items: [] }
+    end
+    let sorted: Seq<MetricItem, 0, 1024> = chk.2.sort(cmp_metric)
+    let dup: Bool = repeat max_iters 1025 with i: UInt64 = 1u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break false
+        end
+        if str_eq(sorted.get(cur_i).unwrap_or(MetricItem { name: "", value: 0.0 }).name, sorted.get(cur_i - 1u64).unwrap_or(MetricItem { name: "", value: 0.0 }).name) then
+            break true
+        end
+        continue(cur_i + 1u64)
+    end
+    if dup then
+        return MetricsValidResult { ok: false, message: concat_512("duplicate metric name in ", field), items: [] }
+    end
+    MetricsValidResult { ok: true, message: "", items: sorted }
+end
+
+export pure fn validate_env_claims(items: Seq<EnvClaimItem, 0, 513>, keys_utf8_ok: Bool) -> EnvClaimsValidResult
+    let n: UInt64 = items.len()
+    if n > 512u64 then
+        return EnvClaimsValidResult { ok: false, message: "environment_claims exceeds 512 entries", items: [] }
+    end
+    if !keys_utf8_ok then
+        return EnvClaimsValidResult { ok: false, message: "environment_claims.key must be valid UTF-8", items: [] }
+    end
+    let init_acc: Seq<EnvClaimItem, 0, 512> = []
+    let chk: (Bool, Utf8<0, 512>, Seq<EnvClaimItem, 0, 512>) = repeat max_iters 513 with i: UInt64 = 0u64, acc: Seq<EnvClaimItem, 0, 512> = init_acc
+        let cur_i: UInt64 = i
+        let cur_acc: Seq<EnvClaimItem, 0, 512> = acc
+        if cur_i >= n then
+            break (true, "", cur_acc)
+        end
+        let it: EnvClaimItem = items.get(cur_i).unwrap_or(EnvClaimItem { key: "", value: "" })
+        let v: ErrResult = validate_clean_text("environment_claims.key", it.key, 128u64, true)
+        if !v.ok then
+            break (false, v.message, [])
+        end
+        if it.value.byte_len() > 1024u64 then
+            break (false, "environment claim value exceeds 1024 bytes", [])
+        end
+        continue(cur_i + 1u64, append_env(cur_acc, it))
+    end
+    if !chk.0 then
+        return EnvClaimsValidResult { ok: false, message: chk.1, items: [] }
+    end
+    let sorted: Seq<EnvClaimItem, 0, 512> = chk.2.sort(cmp_env)
+    let dup: Bool = repeat max_iters 513 with i: UInt64 = 1u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break false
+        end
+        if str_eq(sorted.get(cur_i).unwrap_or(EnvClaimItem { key: "", value: "" }).key, sorted.get(cur_i - 1u64).unwrap_or(EnvClaimItem { key: "", value: "" }).key) then
+            break true
+        end
+        continue(cur_i + 1u64)
+    end
+    if dup then
+        return EnvClaimsValidResult { ok: false, message: "duplicate environment claim key", items: [] }
+    end
+    EnvClaimsValidResult { ok: true, message: "", items: sorted }
+end
+
+export pure fn check_env_pins_and_allowed(
+    claims: Seq<EnvClaimItem, 0, 512>,
+    ev_toolchain: Utf8<0, 128>,
+    pin_goos: Utf8<0, 128>,
+    pin_goarch: Utf8<0, 128>,
+    pin_compiler: Utf8<0, 128>,
+    pin_toolchain: Utf8<0, 128>,
+    pin_sysroot: Utf8<0, 128>,
+    allowed_vars: Seq<Utf8<0, 256>, 0, 256>
+) -> (Bool, Utf8<0, 256>, Utf8<0, 128>)
+    if ev_toolchain.byte_len() > 0u64 then
+        let vt: ErrResult = validate_sha256("toolchain_digest", ev_toolchain)
+        if !vt.ok then
+            return (false, "invalid toolchain_digest", "")
+        end
+    end
+    let nc: UInt64 = claims.len()
+    let extracted: (Utf8<0, 256>, Utf8<0, 256>, Utf8<0, 256>, Utf8<0, 256>, Utf8<0, 256>, Bool) = repeat max_iters 513 with i: UInt64 = 0u64, goos: Utf8<0, 256> = "", goarch: Utf8<0, 256> = "", comp: Utf8<0, 256> = "", tc: Utf8<0, 256> = "", sysr: Utf8<0, 256> = "", has_tc: Bool = false
+        let cur_i: UInt64 = i
+        let c_goos: Utf8<0, 256> = goos
+        let c_goarch: Utf8<0, 256> = goarch
+        let c_comp: Utf8<0, 256> = comp
+        let c_tc: Utf8<0, 256> = tc
+        let c_sysr: Utf8<0, 256> = sysr
+        let c_htc: Bool = has_tc
+        if cur_i >= nc then
+            break (c_goos, c_goarch, c_comp, c_tc, c_sysr, c_htc)
+        end
+        let c: EnvClaimItem = claims.get(cur_i).unwrap_or(EnvClaimItem { key: "", value: "" })
+        let rv: Result<Utf8<0, 256>, Unit> = c.value.byte_slice(0u64, c.value.byte_len())
+        let v256: Utf8<0, 256> = match rv
+            Ok(s) -> s
+            Err(_) -> ""
+        end
+        let ngoos: Utf8<0, 256> = if str_eq(c.key, "goos") then v256 else c_goos end
+        let ngoarch: Utf8<0, 256> = if str_eq(c.key, "goarch") then v256 else c_goarch end
+        let ncomp: Utf8<0, 256> = if str_eq(c.key, "compiler_digest") then v256 else c_comp end
+        let ntc: Utf8<0, 256> = if str_eq(c.key, "toolchain_digest") then v256 else c_tc end
+        let nsysr: Utf8<0, 256> = if str_eq(c.key, "sysroot_digest") then v256 else c_sysr end
+        let nhtc: Bool = c_htc || str_eq(c.key, "toolchain_digest")
+        continue(cur_i + 1u64, ngoos, ngoarch, ncomp, ntc, nsysr, nhtc)
+    end
+    if ev_toolchain.byte_len() > 0u64 && extracted.5 && !str_eq(extracted.3, ev_toolchain) then
+        return (false, "toolchain_digest conflicts with environment_claims", "")
+    end
+    let eff_tc_res: Result<Utf8<0, 128>, Unit> = if ev_toolchain.byte_len() > 0u64 then Ok(ev_toolchain) else extracted.3.byte_slice(0u64, extracted.3.byte_len()) end
+    let eff_tc: Utf8<0, 128> = match eff_tc_res
+        Ok(s) -> s
+        Err(_) -> ""
+    end
+    if pin_goos.byte_len() > 0u64 && !str_eq(extracted.0, pin_goos) then
+        return (false, "environment goos != pinned", "")
+    end
+    if pin_goarch.byte_len() > 0u64 && !str_eq(extracted.1, pin_goarch) then
+        return (false, "environment goarch != pinned", "")
+    end
+    if pin_compiler.byte_len() > 0u64 && !str_eq(extracted.2, pin_compiler) then
+        return (false, "environment compiler_digest != pinned", "")
+    end
+    if pin_toolchain.byte_len() > 0u64 && !str_eq(eff_tc, pin_toolchain) then
+        return (false, "environment toolchain_digest != pinned", "")
+    end
+    if pin_sysroot.byte_len() > 0u64 && !str_eq(extracted.4, pin_sysroot) then
+        return (false, "environment sysroot_digest != pinned", "")
+    end
+    let na: UInt64 = allowed_vars.len()
+    if na > 0u64 then
+        let init_set: Set<Utf8<0, 256>, 256> = set_new<Utf8<0, 256>, 256>()
+        let aset: Set<Utf8<0, 256>, 256> = repeat max_iters 257 with i: UInt64 = 0u64, s: Set<Utf8<0, 256>, 256> = init_set
+            let cur_i: UInt64 = i
+            let cur_s: Set<Utf8<0, 256>, 256> = s
+            if cur_i >= na then
+                break cur_s
+            end
+            continue(cur_i + 1u64, set_add_256(cur_s, allowed_vars.get(cur_i).unwrap_or("")))
+        end
+        let all_ok: Bool = repeat max_iters 513 with i: UInt64 = 0u64
+            let cur_i: UInt64 = i
+            if cur_i >= nc then
+                break true
+            end
+            let k: Utf8<0, 256> = claims.get(cur_i).unwrap_or(EnvClaimItem { key: "", value: "" }).key
+            let builtin: Bool = str_eq(k, "goos") || str_eq(k, "goarch") || str_eq(k, "compiler_digest") || str_eq(k, "toolchain_digest") || str_eq(k, "sysroot_digest")
+            if !builtin && !aset.has(k) then
+                break false
+            end
+            continue(cur_i + 1u64)
+        end
+        if !all_ok then
+            return (false, "environment claim is not in allowed_env_vars", "")
+        end
+    end
+    (true, "", eff_tc)
+end
+
+export pure fn check_provenance_pins(
+    prov_digest: Utf8<0, 128>,
+    prov_format: Utf8<0, 128>,
+    fmt_utf8_ok: Bool,
+    slsa_digest: Utf8<0, 128>,
+    intoto_digest: Utf8<0, 128>,
+    sbom_digest: Utf8<0, 128>,
+    builder_id: Utf8<0, 256>,
+    req_slsa: Bool,
+    req_intoto: Bool,
+    req_sbom: Bool,
+    allowed_builders: Seq<Utf8<0, 256>, 0, 256>
+) -> ErrResult
+    let vd: ErrResult = validate_sha256("provenance_digest", prov_digest)
+    if !vd.ok then
+        return vd
+    end
+    let vf: ErrResult = validate_clean_text("provenance_format", prov_format, 64u64, fmt_utf8_ok)
+    if !vf.ok then
+        return vf
+    end
+    if slsa_digest.byte_len() > 0u64 then
+        let v: ErrResult = validate_sha256("slsa_statement_digest", slsa_digest)
+        if !v.ok then
+            return v
+        end
+    end
+    if intoto_digest.byte_len() > 0u64 then
+        let v: ErrResult = validate_sha256("intoto_statement_digest", intoto_digest)
+        if !v.ok then
+            return v
+        end
+    end
+    if sbom_digest.byte_len() > 0u64 then
+        let v: ErrResult = validate_sha256("sbom_digest", sbom_digest)
+        if !v.ok then
+            return v
+        end
+    end
+    let has_slsa: Bool = slsa_digest.byte_len() > 0u64 || str_eq(prov_format, "slsa-v1")
+    let has_intoto: Bool = intoto_digest.byte_len() > 0u64 || str_eq(prov_format, "in-toto-v1") || str_eq(prov_format, "slsa-v1")
+    let has_sbom: Bool = sbom_digest.byte_len() > 0u64 || str_eq(prov_format, "spdx-2.3") || str_eq(prov_format, "cyclonedx-1.6")
+    if req_slsa && !has_slsa then
+        return ErrResult { ok: false, code: "invalid", message: "policy requires SLSA provenance" }
+    end
+    if req_intoto && !has_intoto then
+        return ErrResult { ok: false, code: "invalid", message: "policy requires in-toto provenance" }
+    end
+    if req_sbom && !has_sbom then
+        return ErrResult { ok: false, code: "invalid", message: "policy requires SBOM provenance" }
+    end
+    let nb: UInt64 = allowed_builders.len()
+    if nb > 0u64 then
+        let found: Bool = repeat max_iters 257 with i: UInt64 = 0u64
+            let cur_i: UInt64 = i
+            if cur_i >= nb then
+                break false
+            end
+            if str_eq(allowed_builders.get(cur_i).unwrap_or(""), builder_id) then
+                break true
+            end
+            continue(cur_i + 1u64)
+        end
+        if builder_id.byte_len() == 0u64 || !found then
+            return ErrResult { ok: false, code: "invalid", message: "builder_id is not in allowed_builder_ids" }
+        end
+    end
+    ErrResult { ok: true, code: "", message: "" }
+end
+
+export pure fn compare_numerical_metrics(
+    max_abs: F64,
+    max_rel: F64,
+    ulp_tol: UInt64,
+    nan_policy: Utf8<0, 64>,
+    a: Seq<MetricItem, 0, 1024>,
+    b: Seq<MetricItem, 0, 1024>,
+    ulp_diffs: Seq<UInt64, 0, 1024>
+) -> CompareMetricsResult
+    let na: UInt64 = a.len()
+    let nb: UInt64 = b.len()
+    if na != nb then
+        return CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "numerical metric count mismatch", delta_names: [], delta_vals: [] }
+    end
+    let has_abs_rel: Bool = max_abs > 0.0 || max_rel > 0.0
+    let has_ulp: Bool = ulp_tol > 0u64
+    let init_dn: Seq<Utf8<0, 256>, 0, 1024> = []
+    let init_dv: Seq<F64, 0, 1024> = []
+    repeat max_iters 1025 with i: UInt64 = 0u64, dn: Seq<Utf8<0, 256>, 0, 1024> = init_dn, dv: Seq<F64, 0, 1024> = init_dv
+        let cur_i: UInt64 = i
+        let cur_dn: Seq<Utf8<0, 256>, 0, 1024> = dn
+        let cur_dv: Seq<F64, 0, 1024> = dv
+        if cur_i >= na then
+            break CompareMetricsResult {
+                outcome: "match", matched: true, inconclusive: false,
+                eq_key: "numerical:within-tolerance", detail: "numerical verification matched",
+                delta_names: cur_dn, delta_vals: cur_dv
+            }
+        end
+        let ma: MetricItem = a.get(cur_i).unwrap_or(MetricItem { name: "", value: 0.0 })
+        let mb: MetricItem = b.get(cur_i).unwrap_or(MetricItem { name: "", value: 0.0 })
+        if !str_eq(ma.name, mb.name) then
+            break CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "numerical metric name mismatch", delta_names: [], delta_vals: [] }
+        end
+        let va: F64 = ma.value
+        let vb: F64 = mb.value
+        let nonfin: Bool = is_nan(va) || is_nan(vb) || is_inf(va) || is_inf(vb)
+        if nonfin then
+            if !str_eq(nan_policy, "exact_position") then
+                break CompareMetricsResult { outcome: "invalid", matched: false, inconclusive: false, eq_key: "", detail: "non-finite value rejected by policy", delta_names: [], delta_vals: [] }
+            end
+            let same_nf: Bool = (is_nan(va) && is_nan(vb)) || (is_inf(va) && is_inf(vb) && ((va > 0.0 && vb > 0.0) || (va < 0.0 && vb < 0.0)))
+            if !same_nf then
+                break CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "metric non-finite mismatch", delta_names: [], delta_vals: [] }
+            end
+            continue(cur_i + 1u64, append_s256_1024(cur_dn, ma.name), append_f64_1024(cur_dv, 0.0))
+        else
+            let adiff: F64 = abs(va - vb)
+            let ndn: Seq<Utf8<0, 256>, 0, 1024> = append_s256_1024(cur_dn, ma.name)
+            let ndv: Seq<F64, 0, 1024> = append_f64_1024(cur_dv, adiff)
+            if adiff == 0.0 then
+                continue(cur_i + 1u64, ndn, ndv)
+            else
+                if !has_abs_rel && !has_ulp then
+                    break CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "metric differs under zero tolerance", delta_names: ndn, delta_vals: ndv }
+                end
+                let abs_fail: Bool = if has_abs_rel then
+                    let aa: F64 = abs(va)
+                    let ab: F64 = abs(vb)
+                    let scale: F64 = if aa > ab then aa else ab end
+                    adiff > (max_abs + max_rel * scale)
+                else
+                    false
+                end
+                if abs_fail then
+                    break CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "metric abs diff exceeds tolerance bound", delta_names: ndn, delta_vals: ndv }
+                end
+                if has_ulp && ulp_diffs.get(cur_i).unwrap_or(0u64) > ulp_tol then
+                    break CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "metric ULP diff exceeds ulp_tolerance", delta_names: ndn, delta_vals: ndv }
+                end
+                continue(cur_i + 1u64, ndn, ndv)
+            end
+        end
+    end
+end
+
+export pure fn compare_statistical_metrics(
+    metric: Utf8<0, 64>,
+    max_delta: F64,
+    margin: F64,
+    a_inc: Bool,
+    a_note: Utf8<0, 256>,
+    b_inc: Bool,
+    b_note: Utf8<0, 256>,
+    a: Seq<MetricItem, 0, 1024>,
+    b: Seq<MetricItem, 0, 1024>
+) -> CompareMetricsResult
+    if a_inc || b_inc then
+        let note: Utf8<0, 256> = if a_note.byte_len() > 0u64 then a_note else b_note end
+        return CompareMetricsResult { outcome: "inconclusive", matched: false, inconclusive: true, eq_key: "", detail: concat_512("statistical verification inconclusive: ", note), delta_names: [], delta_vals: [] }
+    end
+    let na: UInt64 = a.len()
+    let nb: UInt64 = b.len()
+    if na != nb then
+        return CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "statistical metric count mismatch", delta_names: [], delta_vals: [] }
+    end
+    let init_dn: Seq<Utf8<0, 256>, 0, 1024> = []
+    let init_dv: Seq<F64, 0, 1024> = []
+    let scan: (Bool, F64, Seq<Utf8<0, 256>, 0, 1024>, Seq<F64, 0, 1024>) = repeat max_iters 1025 with i: UInt64 = 0u64, md: F64 = 0.0, seen: Bool = false, dn: Seq<Utf8<0, 256>, 0, 1024> = init_dn, dv: Seq<F64, 0, 1024> = init_dv
+        let cur_i: UInt64 = i
+        let cur_md: F64 = md
+        let cur_seen: Bool = seen
+        let cur_dn: Seq<Utf8<0, 256>, 0, 1024> = dn
+        let cur_dv: Seq<F64, 0, 1024> = dv
+        if cur_i >= na then
+            break (true, cur_md, cur_dn, cur_dv)
+        end
+        let ma: MetricItem = a.get(cur_i).unwrap_or(MetricItem { name: "", value: 0.0 })
+        let mb: MetricItem = b.get(cur_i).unwrap_or(MetricItem { name: "", value: 0.0 })
+        if !str_eq(ma.name, mb.name) then
+            break (false, 0.0, [], [])
+        end
+        let d: F64 = abs(ma.value - mb.value)
+        let nmd: F64 = if !cur_seen || d > cur_md then d else cur_md end
+        continue(cur_i + 1u64, nmd, true, append_s256_1024(cur_dn, ma.name), append_f64_1024(cur_dv, d))
+    end
+    if !scan.0 then
+        return CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "statistical metric name mismatch", delta_names: [], delta_vals: [] }
+    end
+    if scan.1 <= max_delta then
+        let k0: Utf8<0, 96> = "statistical:".concat(metric)
+        let k1: Utf8<0, 128> = k0.concat(":within-delta")
+        return CompareMetricsResult { outcome: "match", matched: true, inconclusive: false, eq_key: k1, detail: "statistical verification matched", delta_names: scan.2, delta_vals: scan.3 }
+    end
+    if margin > 0.0 && scan.1 <= max_delta + margin then
+        return CompareMetricsResult { outcome: "inconclusive", matched: false, inconclusive: true, eq_key: "", detail: "statistical metric delta falls in indeterminate band", delta_names: scan.2, delta_vals: scan.3 }
+    end
+    CompareMetricsResult { outcome: "mismatch", matched: false, inconclusive: false, eq_key: "", detail: "statistical metric delta exceeds max_delta+margin", delta_names: scan.2, delta_vals: scan.3 }
+end
+
+export pure fn cluster_exact_keys(builder_ids: Seq<Utf8<0, 256>, 0, 256>, eq_keys: Seq<Utf8<0, 256>, 0, 256>) -> ExactClusterResult
+    let n: UInt64 = builder_ids.len()
+    let init_keys: Seq<Utf8<0, 256>, 0, 256> = []
+    let init_seen: Set<Utf8<0, 256>, 256> = set_new<Utf8<0, 256>, 256>()
+    let uniq_keys: Seq<Utf8<0, 256>, 0, 256> = repeat max_iters 257 with i: UInt64 = 0u64, seen: Set<Utf8<0, 256>, 256> = init_seen, ks: Seq<Utf8<0, 256>, 0, 256> = init_keys
+        let cur_i: UInt64 = i
+        let cur_seen: Set<Utf8<0, 256>, 256> = seen
+        let cur_ks: Seq<Utf8<0, 256>, 0, 256> = ks
+        if cur_i >= n then
+            break cur_ks
+        end
+        let k: Utf8<0, 256> = eq_keys.get(cur_i).unwrap_or("")
+        if cur_seen.has(k) then
+            continue(cur_i + 1u64, cur_seen, cur_ks)
+        else
+            continue(cur_i + 1u64, set_add_256(cur_seen, k), append_s256(cur_ks, k))
+        end
+    end
+    let nk: UInt64 = uniq_keys.len()
+    let init_cl: Seq<ExactClusterItem, 0, 256> = []
+    let cl_unsorted: Seq<ExactClusterItem, 0, 256> = repeat max_iters 257 with ki: UInt64 = 0u64, acc: Seq<ExactClusterItem, 0, 256> = init_cl
+        let cur_ki: UInt64 = ki
+        let cur_acc: Seq<ExactClusterItem, 0, 256> = acc
+        if cur_ki >= nk then
+            break cur_acc
+        end
+        let k: Utf8<0, 256> = uniq_keys.get(cur_ki).unwrap_or("")
+        let init_mem: Seq<Utf8<0, 256>, 0, 256> = []
+        let mem: Seq<Utf8<0, 256>, 0, 256> = repeat max_iters 257 with j: UInt64 = 0u64, ms: Seq<Utf8<0, 256>, 0, 256> = init_mem
+            let cur_j: UInt64 = j
+            let cur_ms: Seq<Utf8<0, 256>, 0, 256> = ms
+            if cur_j >= n then
+                break cur_ms
+            end
+            if str_eq(eq_keys.get(cur_j).unwrap_or(""), k) then
+                continue(cur_j + 1u64, append_s256(cur_ms, builder_ids.get(cur_j).unwrap_or("")))
+            else
+                continue(cur_j + 1u64, cur_ms)
+            end
+        end
+        let sorted_mem: Seq<Utf8<0, 256>, 0, 256> = mem.sort(cmp_s256)
+        continue(cur_ki + 1u64, append_cluster(cur_acc, ExactClusterItem { key: k, builders: sorted_mem }))
+    end
+    let sorted: Seq<ExactClusterItem, 0, 256> = cl_unsorted.sort(cmp_cluster)
+    ExactClusterResult { clusters: sorted, has_conflict: sorted.len() > 1u64 }
+end
+
+pure fn adj_edge(adj: Seq<Bool, 0, 16384>, stride: UInt64, u: Int64, v: Int64) -> Bool
+    adj.get((u as UInt64) * stride + (v as UInt64)).unwrap_or(false)
+end
+
+pure fn count_nbrs(u: Int64, set: Seq<Int64, 0, 128>, adj: Seq<Bool, 0, 16384>, stride: UInt64) -> Int64
+    let ns: UInt64 = set.len()
+    repeat max_iters 129 with i: UInt64 = 0u64, cnt: Int64 = 0i64
+        let cur_i: UInt64 = i
+        let cur_cnt: Int64 = cnt
+        if cur_i >= ns then
+            break cur_cnt
+        end
+        let w: Int64 = set.get(cur_i).unwrap_or(0i64)
+        let add: Int64 = if adj_edge(adj, stride, u, w) then 1i64 else 0i64 end
+        continue(cur_i + 1u64, cur_cnt + add)
+    end
+end
+
+pure fn intersect_nbrs(set: Seq<Int64, 0, 128>, v: Int64, adj: Seq<Bool, 0, 16384>, stride: UInt64) -> Seq<Int64, 0, 128>
+    let ns: UInt64 = set.len()
+    let init_out: Seq<Int64, 0, 128> = []
+    repeat max_iters 129 with i: UInt64 = 0u64, out: Seq<Int64, 0, 128> = init_out
+        let cur_i: UInt64 = i
+        let cur_out: Seq<Int64, 0, 128> = out
+        if cur_i >= ns then
+            break cur_out
+        end
+        let w: Int64 = set.get(cur_i).unwrap_or(0i64)
+        let next_out: Seq<Int64, 0, 128> = if adj_edge(adj, stride, v, w) then append_i64_128(cur_out, w) else cur_out end
+        continue(cur_i + 1u64, next_out)
+    end
+end
+
+pure fn remove_sorted_v(set: Seq<Int64, 0, 128>, v: Int64) -> Seq<Int64, 0, 128>
+    let ns: UInt64 = set.len()
+    let init_out: Seq<Int64, 0, 128> = []
+    repeat max_iters 129 with i: UInt64 = 0u64, out: Seq<Int64, 0, 128> = init_out
+        let cur_i: UInt64 = i
+        let cur_out: Seq<Int64, 0, 128> = out
+        if cur_i >= ns then
+            break cur_out
+        end
+        let w: Int64 = set.get(cur_i).unwrap_or(0i64)
+        let next_out: Seq<Int64, 0, 128> = if w != v then append_i64_128(cur_out, w) else cur_out end
+        continue(cur_i + 1u64, next_out)
+    end
+end
+
+pure fn insert_sorted_v(set: Seq<Int64, 0, 128>, v: Int64) -> Seq<Int64, 0, 128>
+    let ns: UInt64 = set.len()
+    let init_out: Seq<Int64, 0, 128> = []
+    let built: (Bool, Seq<Int64, 0, 128>) = repeat max_iters 129 with i: UInt64 = 0u64, ins: Bool = false, out: Seq<Int64, 0, 128> = init_out
+        let cur_i: UInt64 = i
+        let cur_ins: Bool = ins
+        let cur_out: Seq<Int64, 0, 128> = out
+        if cur_i >= ns then
+            break (cur_ins, cur_out)
+        end
+        let w: Int64 = set.get(cur_i).unwrap_or(0i64)
+        if !cur_ins && v == w then
+            continue(cur_i + 1u64, true, append_i64_128(cur_out, w))
+        else
+            if !cur_ins && v < w then
+                let o1: Seq<Int64, 0, 128> = append_i64_128(cur_out, v)
+                continue(cur_i + 1u64, true, append_i64_128(o1, w))
+            else
+                continue(cur_i + 1u64, cur_ins, append_i64_128(cur_out, w))
+            end
+        end
+    end
+    if !built.0 then append_i64_128(built.1, v) else built.1 end
+end
+
+pure fn build_bk_candidates(p: Seq<Int64, 0, 128>, x: Seq<Int64, 0, 128>, adj: Seq<Bool, 0, 16384>, stride: UInt64) -> Seq<Int64, 0, 128>
+    let np: UInt64 = p.len()
+    let nx: UInt64 = x.len()
+    let p1: (Int64, Int64) = repeat max_iters 129 with i: UInt64 = 0u64, piv: Int64 = -1i64, bdeg: Int64 = -1i64
+        let cur_i: UInt64 = i
+        let cur_piv: Int64 = piv
+        let cur_bdeg: Int64 = bdeg
+        if cur_i >= np then
+            break (cur_piv, cur_bdeg)
+        end
+        let u: Int64 = p.get(cur_i).unwrap_or(0i64)
+        let deg: Int64 = count_nbrs(u, p, adj, stride)
+        if deg > cur_bdeg then
+            continue(cur_i + 1u64, u, deg)
+        else
+            continue(cur_i + 1u64, cur_piv, cur_bdeg)
+        end
+    end
+    let p2: (Int64, Int64) = repeat max_iters 129 with i: UInt64 = 0u64, piv: Int64 = p1.0, bdeg: Int64 = p1.1
+        let cur_i: UInt64 = i
+        let cur_piv: Int64 = piv
+        let cur_bdeg: Int64 = bdeg
+        if cur_i >= nx then
+            break (cur_piv, cur_bdeg)
+        end
+        let u: Int64 = x.get(cur_i).unwrap_or(0i64)
+        let deg: Int64 = count_nbrs(u, p, adj, stride)
+        if deg > cur_bdeg then
+            continue(cur_i + 1u64, u, deg)
+        else
+            continue(cur_i + 1u64, cur_piv, cur_bdeg)
+        end
+    end
+    let pivot: Int64 = p2.0
+    let init_cand: Seq<Int64, 0, 128> = []
+    repeat max_iters 129 with i: UInt64 = 0u64, cand: Seq<Int64, 0, 128> = init_cand
+        let cur_i: UInt64 = i
+        let cur_cand: Seq<Int64, 0, 128> = cand
+        if cur_i >= np then
+            break cur_cand
+        end
+        let v: Int64 = p.get(cur_i).unwrap_or(0i64)
+        let next_cand: Seq<Int64, 0, 128> = if pivot < 0i64 || !adj_edge(adj, stride, pivot, v) then append_i64_128(cur_cand, v) else cur_cand end
+        continue(cur_i + 1u64, next_cand)
+    end
+end
+
+export pure fn enumerate_maximal_cliques(initial_p: Seq<Int64, 0, 128>, adj: Seq<Bool, 0, 16384>, stride: UInt64, max_cliques: UInt64) -> CliqueResult
+    if initial_p.len() == 0u64 then
+        return CliqueResult { ok: true, message: "", cliques: [] }
+    end
+    let root_cand: Seq<Int64, 0, 128> = build_bk_candidates(initial_p, [], adj, stride)
+    let init_stack: Seq<BKFrame, 0, 1024> = [BKFrame { r: [], p: initial_p, x: [], cand: root_cand, ci: 0u64 }]
+    let init_cliques: Seq<Seq<Int64, 0, 128>, 0, 4096> = []
+    let lim: UInt64 = if max_cliques < 4096u64 then max_cliques else 4096u64 end
+    repeat max_iters 65536 with stack: Seq<BKFrame, 0, 1024> = init_stack, cliques: Seq<Seq<Int64, 0, 128>, 0, 4096> = init_cliques
+        let cur_st: Seq<BKFrame, 0, 1024> = stack
+        let cur_cl: Seq<Seq<Int64, 0, 128>, 0, 4096> = cliques
+        let slen: UInt64 = cur_st.len()
+        if slen == 0u64 then
+            break CliqueResult { ok: true, message: "", cliques: cur_cl }
+        end
+        let top: BKFrame = cur_st.get(slen - 1u64).unwrap_or(BKFrame { r: [], p: [], x: [], cand: [], ci: 0u64 })
+        let base_st: Seq<BKFrame, 0, 1024> = slice_frames(cur_st, 0u64, slen - 1u64)
+        if top.ci >= top.cand.len() then
+            continue(base_st, cur_cl)
+        else
+            let v: Int64 = top.cand.get(top.ci).unwrap_or(0i64)
+            let next_r: Seq<Int64, 0, 128> = append_i64_128(top.r, v)
+            let next_p: Seq<Int64, 0, 128> = intersect_nbrs(top.p, v, adj, stride)
+            let next_x: Seq<Int64, 0, 128> = intersect_nbrs(top.x, v, adj, stride)
+            let upd_top: BKFrame = BKFrame {
+                r: top.r,
+                p: remove_sorted_v(top.p, v),
+                x: insert_sorted_v(top.x, v),
+                cand: top.cand,
+                ci: top.ci + 1u64
+            }
+            let st1: Seq<BKFrame, 0, 1024> = append_frame(base_st, upd_top)
+            if next_p.len() == 0u64 && next_x.len() == 0u64 then
+                if cur_cl.len() >= lim then
+                    break CliqueResult { ok: false, message: "maximal clique count exceeds bound", cliques: [] }
+                end
+                continue(st1, append_clique(cur_cl, next_r))
+            else
+                if next_p.len() == 0u64 then
+                    continue(st1, cur_cl)
+                else
+                    let child_cand: Seq<Int64, 0, 128> = build_bk_candidates(next_p, next_x, adj, stride)
+                    let child: BKFrame = BKFrame { r: next_r, p: next_p, x: next_x, cand: child_cand, ci: 0u64 }
+                    continue(append_frame(st1, child), cur_cl)
+                end
+            end
+        end
+    end
+end
+
+# ---------------------------------------------------------------------------
+# Spec Helpers for faric test -targets eval,go
+# ---------------------------------------------------------------------------
+
+export pure fn spec_drift_match(name: Utf8<0, 256>) -> Bool
+    matches_drift_pattern(name, [".debug_*", "build_id"])
+end
+
+export pure fn spec_cliques_triangle() -> Int64
+    let adj: Seq<Bool, 0, 16384> = [false, true, true, true, false, true, true, true, false]
+    (enumerate_maximal_cliques([0i64, 1i64, 2i64], adj, 3u64, 16u64).cliques.len() as Int64)
+end
+
+export pure fn spec_cliques_two() -> Int64
+    let adj: Seq<Bool, 0, 16384> = [false, true, false, true, false, true, false, true, false]
+    (enumerate_maximal_cliques([0i64, 1i64, 2i64], adj, 3u64, 16u64).cliques.len() as Int64)
+end
+
+export pure fn spec_num_match() -> Bool
+    let a: Seq<MetricItem, 0, 1024> = [MetricItem { name: "loss", value: 1.0001 }]
+    let b: Seq<MetricItem, 0, 1024> = [MetricItem { name: "loss", value: 1.0002 }]
+    compare_numerical_metrics(0.001, 0.0, 0u64, "reject", a, b, [0u64]).matched
+end
+
+export pure fn spec_stat_indet() -> Bool
+    let a: Seq<MetricItem, 0, 1024> = [MetricItem { name: "ks", value: 0.10 }]
+    let b: Seq<MetricItem, 0, 1024> = [MetricItem { name: "ks", value: 0.16 }]
+    compare_statistical_metrics("ks_stat", 0.05, 0.02, false, "", false, "", a, b).inconclusive
+end
+
+export pure fn spec_exact_cluster_cnt() -> Int64
+    (cluster_exact_keys(["b1", "b2", "b3"], ["k1", "k2", "k1"]).clusters.len() as Int64)
+end

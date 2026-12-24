@@ -10,10 +10,10 @@ import (
 	"io"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 // CanonicalizeFari converts a UTF-8 .fari text document into its canonical
@@ -67,16 +67,10 @@ func sha256Hex(b []byte) string {
 }
 
 func validateHexDigest(name, s string, wantLen int) error {
-	if len(s) != wantLen {
-		return fmt.Errorf("%w: %s must be %d lowercase hex characters, got %d", ErrInvalidFormat, name, wantLen, len(s))
+	if ok, err := corequorumfari.TryIsValidHexDigest(s, uint64(wantLen)); err == nil && ok {
+		return nil
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return fmt.Errorf("%w: %s must be lowercase hex", ErrInvalidFormat, name)
-		}
-	}
-	return nil
+	return fmt.Errorf("%w: %s must be %d lowercase hex characters", ErrInvalidFormat, name, wantLen)
 }
 
 func validateSHA256Hex(name, s string) error {
@@ -119,12 +113,10 @@ func allZeroBytes(b []byte) bool {
 }
 
 func validateContentKind(kind string) error {
-	switch kind {
-	case ContentKindFari, ContentKindFarib, ContentKindRaw, ContentKindSpeculumCapsule, ContentKindAttestation:
+	if ok, err := corequorumfari.TryIsValidFarifileContentKind(kind); err == nil && ok {
 		return nil
-	default:
-		return fmt.Errorf("%w: unsupported content_kind %q", ErrInvalidFormat, kind)
 	}
+	return fmt.Errorf("%w: unsupported content_kind %q", ErrInvalidFormat, kind)
 }
 
 func formatUTC(t time.Time) string {
@@ -152,37 +144,32 @@ func validateRetention(ret *RetentionPolicy, createdAt time.Time, expiresAt *tim
 	if ret == nil {
 		return nil
 	}
-	switch ret.Mode {
-	case RetentionEphemeral, RetentionStandard, RetentionArchival, RetentionPinned:
-	default:
-		return fmt.Errorf("%w: unsupported retention mode %q", ErrRetentionViolation, ret.Mode)
-	}
-	var minT, maxT time.Time
-	var hasMin, hasMax bool
+	var minS, minNS, maxS, maxNS, expS, expNS int64
+	var hasMin, hasMax, hasExp bool
 	if ret.MinRetainUntilUTC != "" {
 		t, err := parseStrictUTC("min_retain_until_utc", ret.MinRetainUntilUTC)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrRetentionViolation, err)
 		}
-		minT = t
-		hasMin = true
+		minS, minNS, hasMin = t.Unix(), int64(t.Nanosecond()), true
 	}
 	if ret.MaxRetainUntilUTC != "" {
 		t, err := parseStrictUTC("max_retain_until_utc", ret.MaxRetainUntilUTC)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrRetentionViolation, err)
 		}
-		maxT = t
-		hasMax = true
-		if maxT.Before(createdAt) {
-			return fmt.Errorf("%w: max_retain_until_utc must be >= created_at_utc", ErrRetentionViolation)
-		}
+		maxS, maxNS, hasMax = t.Unix(), int64(t.Nanosecond()), true
 	}
-	if hasMin && hasMax && minT.After(maxT) {
-		return fmt.Errorf("%w: min_retain_until_utc must be <= max_retain_until_utc", ErrRetentionViolation)
+	if expiresAt != nil {
+		expS, expNS, hasExp = expiresAt.UTC().Unix(), int64(expiresAt.UTC().Nanosecond()), true
 	}
-	if ret.DeleteAfterExpiry && expiresAt != nil && hasMin && minT.After(*expiresAt) {
-		return fmt.Errorf("%w: min_retain_until_utc exceeds expires_at_utc with delete_after_expiry", ErrRetentionViolation)
+	cr := createdAt.UTC()
+	res, err := corequorumfari.TryValidateRetentionPolicyCore(ret.Mode, hasMin, minS, minNS, hasMax, maxS, maxNS, cr.Unix(), int64(cr.Nanosecond()), ret.DeleteAfterExpiry, hasExp, expS, expNS)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrRetentionViolation, err)
+	}
+	if !res.Ok {
+		return fmt.Errorf("%w: %s", ErrRetentionViolation, res.Message)
 	}
 	return nil
 }
@@ -206,22 +193,15 @@ func cloneRetention(r *RetentionPolicy) *RetentionPolicy {
 }
 
 func validateOptionalMetaText(field, s string, maxLen int) error {
-	if s == "" {
-		return nil
-	}
-	if len(s) > maxLen {
-		return fmt.Errorf("%w: %s length %d exceeds max %d", ErrInvalidFormat, field, len(s), maxLen)
-	}
 	if !utf8.ValidString(s) {
 		return fmt.Errorf("%w: %s must be valid UTF-8", ErrInvalidFormat, field)
 	}
-	if strings.TrimSpace(s) != s {
-		return fmt.Errorf("%w: %s must not have leading/trailing whitespace", ErrInvalidFormat, field)
+	res, err := corequorumfari.TryValidateText1024(field, s, uint64(maxLen), true, true, true)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrInvalidFormat, field, err)
 	}
-	for _, r := range s {
-		if r == 0 || unicode.IsControl(r) {
-			return fmt.Errorf("%w: %s contains control character", ErrInvalidFormat, field)
-		}
+	if !res.Ok {
+		return fmt.Errorf("%w: %s", ErrInvalidFormat, res.Message)
 	}
 	return nil
 }
@@ -231,27 +211,16 @@ func validateLabels(labels map[string]string) error {
 		return fmt.Errorf("%w: labels count %d exceeds max %d", ErrInvalidFormat, len(labels), MaxLabels)
 	}
 	for k, v := range labels {
-		if len(k) == 0 || len(k) > MaxLabelKeyBytes {
-			return fmt.Errorf("%w: invalid label key length %d", ErrInvalidFormat, len(k))
-		}
-		if len(v) > MaxLabelValueBytes {
-			return fmt.Errorf("%w: invalid label value length %d for key %q", ErrInvalidFormat, len(v), k)
-		}
 		if !utf8.ValidString(k) || !utf8.ValidString(v) {
 			return fmt.Errorf("%w: label key/value must be valid UTF-8", ErrInvalidFormat)
 		}
-		if strings.TrimSpace(k) != k {
-			return fmt.Errorf("%w: label key %q must not have leading/trailing whitespace", ErrInvalidFormat, k)
+		rk, err := corequorumfari.TryValidateText1024("label key", k, MaxLabelKeyBytes, false, true, true)
+		if err != nil || !rk.Ok {
+			return fmt.Errorf("%w: invalid label key %q", ErrInvalidFormat, k)
 		}
-		for _, r := range k {
-			if r == 0 || unicode.IsControl(r) {
-				return fmt.Errorf("%w: label key %q contains control character", ErrInvalidFormat, k)
-			}
-		}
-		for _, r := range v {
-			if r == 0 || unicode.IsControl(r) {
-				return fmt.Errorf("%w: label value for %q contains control character", ErrInvalidFormat, k)
-			}
+		rv, err := corequorumfari.TryValidateText1024("label value", v, MaxLabelValueBytes, true, false, true)
+		if err != nil || !rv.Ok {
+			return fmt.Errorf("%w: invalid label value for key %q", ErrInvalidFormat, k)
 		}
 	}
 	return nil

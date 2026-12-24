@@ -8,11 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 	"github.com/WillBeebe/speculum/method"
 )
 
@@ -142,35 +143,18 @@ func AllVerdicts() []Verdict {
 
 // IsValidVerdict reports whether v is one of the 8 canonical lifecycle verdicts.
 func IsValidVerdict(v Verdict) bool {
-	switch v {
-	case VerdictReproduced,
-		VerdictSignedMismatch,
-		VerdictUnavailable,
-		VerdictInconclusive,
-		VerdictStale,
-		VerdictUnverifiable,
-		VerdictExpired,
-		VerdictRevoked:
-		return true
-	default:
-		return false
-	}
+	ok, err := corequorumfari.TryIsValidVerdict(string(v))
+	return err == nil && ok
 }
 
 // LifecycleStatusForVerdict maps any of the 8 lifecycle verdicts to its
-// Legatus agent-report/v1 ReportStatus:
-//   - ok: reproduced
-//   - attention: signed_mismatch, unavailable, inconclusive, stale
-//   - error: unverifiable, expired, revoked
+// Legatus agent-report/v1 ReportStatus.
 func LifecycleStatusForVerdict(v Verdict) ReportStatus {
-	switch v {
-	case VerdictReproduced:
-		return StatusOK
-	case VerdictSignedMismatch, VerdictUnavailable, VerdictInconclusive, VerdictStale:
-		return StatusAttention
-	default:
+	s, err := corequorumfari.TryLifecycleStatusForVerdict(string(v))
+	if err != nil {
 		return StatusError
 	}
+	return ReportStatus(s)
 }
 
 // ParseTimestampUTC strictly parses a canonical RFC3339Nano UTC timestamp
@@ -413,226 +397,109 @@ type LifecycleReport struct {
 	Issues         []Issue      `json:"issues,omitempty"`
 }
 
+func fromFariIssues(in []corequorumfari.IssueItem) []Issue {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Issue, len(in))
+	for i, it := range in {
+		out[i] = Issue{Side: it.Side, Code: ReasonCode(it.Code), Detail: it.Detail}
+	}
+	return out
+}
+
+func toFariActiveRevs(in []RevocationPayload) []corequorumfari.ActiveRevItem {
+	out := make([]corequorumfari.ActiveRevItem, len(in))
+	for i, r := range in {
+		out[i] = corequorumfari.ActiveRevItem{
+			TargetKind: r.TargetKind, TargetValue: r.TargetValue,
+			EffectiveAtUtc: r.EffectiveAtUTC, Reason: r.Reason,
+		}
+	}
+	return out
+}
+
 // EvaluateLifecycle evaluates expiry, max-age, cryptographic revocations, and
 // upstream staleness over a base verdict with deterministic fail-closed
-// precedence:
-//
-//	unverifiable (bad inputs/revocation proof) > revoked > expired > stale > base verdict
+// precedence: unverifiable > revoked > expired > stale > base verdict.
 func EvaluateLifecycle(opts LifecycleOptions) LifecycleReport {
 	evalNow := normalizeUTC(opts.Now)
 	nowUTC := evalNow.Format(time.RFC3339Nano)
-
-	rep := LifecycleReport{
-		Schema:         LifecycleReportSchema,
-		BaseVerdict:    opts.BaseVerdict,
-		EvaluatedAtUTC: nowUTC,
-	}
-
-	if !IsValidVerdict(opts.BaseVerdict) {
-		rep.Verdict = VerdictUnverifiable
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = append(rep.Issues, Issue{
-			Code:   ReasonInvalidInput,
-			Detail: fmt.Sprintf("unsupported base verdict %q", opts.BaseVerdict),
-		})
-		rep.Summary = fmt.Sprintf("Unverifiable lifecycle input: unsupported base verdict %q.", opts.BaseVerdict)
+	rep := LifecycleReport{Schema: LifecycleReportSchema, BaseVerdict: opts.BaseVerdict, EvaluatedAtUTC: nowUTC}
+	failUnverifiable := func(code ReasonCode, detail, summary string) LifecycleReport {
+		rep.Verdict, rep.Status, rep.Summary = VerdictUnverifiable, StatusError, summary
+		rep.Issues = []Issue{{Code: code, Detail: detail}}
 		return rep
 	}
 
-	if opts.MaxAgeSeconds < 0 {
-		rep.Verdict = VerdictUnverifiable
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = append(rep.Issues, Issue{
-			Code:   ReasonInvalidInput,
-			Detail: "max_age_seconds must be >= 0",
-		})
-		rep.Summary = "Unverifiable lifecycle input: negative max_age_seconds."
-		return rep
-	}
-
-	// Verify all supplied revocations fail-closed.
 	var activeRevocations []RevocationPayload
 	for i, rec := range opts.Revocations {
 		verified, err := VerifyRevocation(rec, opts.RevocationKeys)
 		if err != nil {
-			rep.Verdict = VerdictUnverifiable
-			rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-			rep.Issues = append(rep.Issues, Issue{
-				Code:   ReasonInvalidInput,
-				Detail: fmt.Sprintf("revocation[%d] verification failed: %v", i, err),
-			})
-			rep.Summary = fmt.Sprintf("Unverifiable lifecycle state: revocation[%d] failed verification.", i)
-			return rep
+			return failUnverifiable(ReasonInvalidInput, fmt.Sprintf("revocation[%d] verification failed: %v", i, err), fmt.Sprintf("Unverifiable lifecycle state: revocation[%d] failed verification.", i))
 		}
 		eff, err := IsRevocationEffective(verified, evalNow)
 		if err != nil {
-			rep.Verdict = VerdictUnverifiable
-			rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-			rep.Issues = append(rep.Issues, Issue{Code: ReasonInvalidInput, Detail: err.Error()})
-			rep.Summary = "Unverifiable lifecycle state: invalid revocation effective_at_utc."
-			return rep
+			return failUnverifiable(ReasonInvalidInput, err.Error(), "Unverifiable lifecycle state: invalid revocation effective_at_utc.")
 		}
 		if eff {
 			activeRevocations = append(activeRevocations, verified)
 		}
 	}
 
-	// Validate timestamps upfront so malformed timestamps always fail closed as unverifiable.
-	var createdAt *time.Time
+	var hasCreated, hasExpires bool
+	var createdSec, createdNsec, expiresSec, expiresNsec int64
+	var deadlineUTC string
 	if opts.CreatedAtUTC != "" {
 		t, err := ParseTimestampUTC(opts.CreatedAtUTC)
 		if err != nil {
-			rep.Verdict = VerdictUnverifiable
-			rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-			rep.Issues = append(rep.Issues, Issue{Code: ReasonInvalidInput, Detail: err.Error()})
-			rep.Summary = "Unverifiable lifecycle state: malformed created_at_utc."
-			return rep
+			return failUnverifiable(ReasonInvalidInput, err.Error(), "Unverifiable lifecycle state: malformed created_at_utc.")
 		}
-		createdAt = &t
+		hasCreated, createdSec, createdNsec = true, t.Unix(), int64(t.Nanosecond())
+		if opts.MaxAgeSeconds > 0 {
+			deadlineUTC = t.Add(time.Duration(opts.MaxAgeSeconds) * time.Second).UTC().Format(time.RFC3339Nano)
+		}
 	}
-	var expiresAt *time.Time
 	if opts.ExpiresAtUTC != "" {
 		t, err := ParseTimestampUTC(opts.ExpiresAtUTC)
 		if err != nil {
-			rep.Verdict = VerdictUnverifiable
-			rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-			rep.Issues = append(rep.Issues, Issue{Code: ReasonInvalidInput, Detail: err.Error()})
-			rep.Summary = "Unverifiable lifecycle state: malformed expires_at_utc."
-			return rep
+			return failUnverifiable(ReasonInvalidInput, err.Error(), "Unverifiable lifecycle state: malformed expires_at_utc.")
 		}
-		if createdAt != nil && !t.After(*createdAt) {
-			rep.Verdict = VerdictUnverifiable
-			rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-			rep.Issues = append(rep.Issues, Issue{Code: ReasonInvalidInput, Detail: "expires_at_utc must be after created_at_utc"})
-			rep.Summary = "Unverifiable lifecycle state: expires_at_utc <= created_at_utc."
-			return rep
-		}
-		expiresAt = &t
-	}
-	if opts.MaxAgeSeconds > 0 && createdAt == nil {
-		rep.Verdict = VerdictUnverifiable
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = append(rep.Issues, Issue{Code: ReasonMissingData, Detail: "created_at_utc is required when max_age_seconds > 0"})
-		rep.Summary = "Unverifiable lifecycle state: missing created_at_utc for max_age_seconds check."
-		return rep
+		hasExpires, expiresSec, expiresNsec = true, t.Unix(), int64(t.Nanosecond())
 	}
 
-	// If base verdict is already unverifiable, preserve unverifiable.
-	if opts.BaseVerdict == VerdictUnverifiable {
-		rep.Verdict = VerdictUnverifiable
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Summary = "Base reproduction verdict is unverifiable."
-		return rep
+	out, err := corequorumfari.TryEvaluateLifecycleCore(corequorumfari.LifecycleEvalIn{
+		BaseVerdict: string(opts.BaseVerdict), ArtifactSha256: opts.ArtifactSHA256,
+		RecipeDigest: opts.RecipeDigest, CapsuleSha256: opts.CapsuleSHA256,
+		SignerIds: opts.SignerIDs, Ed25519Sha256s: opts.Ed25519SHA256s,
+		HasCreated: hasCreated, CreatedSec: createdSec, CreatedNsec: createdNsec,
+		CreatedAtUtc: opts.CreatedAtUTC, DeadlineUtc: deadlineUTC,
+		HasExpires: hasExpires, ExpiresSec: expiresSec, ExpiresNsec: expiresNsec,
+		MaxAgeSeconds: opts.MaxAgeSeconds, NowSec: evalNow.Unix(), NowNsec: int64(evalNow.Nanosecond()),
+		ActiveRevs: toFariActiveRevs(activeRevocations), StaleReason: opts.StaleReason,
+		ExpiresAtUtc: opts.ExpiresAtUTC, NowUtc: nowUTC,
+	})
+	if err != nil {
+		return failUnverifiable(ReasonInvalidInput, err.Error(), "Unverifiable lifecycle input.")
 	}
-
-	// Precedence 1: Active verified revocations.
-	for _, rev := range activeRevocations {
-		matched := false
-		switch rev.TargetKind {
-		case RevocationTargetArtifactSHA256:
-			matched = opts.ArtifactSHA256 != "" && rev.TargetValue == opts.ArtifactSHA256
-		case RevocationTargetRecipeDigest:
-			matched = opts.RecipeDigest != "" && rev.TargetValue == opts.RecipeDigest
-		case RevocationTargetCapsuleSHA256:
-			matched = opts.CapsuleSHA256 != "" && rev.TargetValue == opts.CapsuleSHA256
-		case RevocationTargetSignerID:
-			matched = slices.Contains(opts.SignerIDs, rev.TargetValue)
-		case RevocationTargetEd25519SHA256:
-			matched = slices.Contains(opts.Ed25519SHA256s, rev.TargetValue)
-		}
-		if matched {
-			rep.MatchedRevoked = append(rep.MatchedRevoked, fmt.Sprintf("%s:%s", rev.TargetKind, rev.TargetValue))
-			rep.Issues = append(rep.Issues, Issue{
-				Code:   ReasonRevoked,
-				Detail: fmt.Sprintf("revoked %s %s effective %s: %s", rev.TargetKind, rev.TargetValue, rev.EffectiveAtUTC, rev.Reason),
-			})
-		}
+	rep.Verdict = Verdict(out.Verdict)
+	rep.Status = ReportStatus(out.Status)
+	rep.Summary = out.Summary
+	if len(out.MatchedRevoked) > 0 {
+		rep.MatchedRevoked = out.MatchedRevoked
 	}
-	if len(rep.MatchedRevoked) > 0 || opts.BaseVerdict == VerdictRevoked {
-		rep.Verdict = VerdictRevoked
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Summary = fmt.Sprintf("Revoked: %d active revocation(s) invalidated this reproduction.", len(rep.MatchedRevoked))
-		return rep
-	}
-
-	// Precedence 2: Expiry (explicit ExpiresAtUTC or MaxAgeSeconds).
-	if expiresAt != nil && !evalNow.Before(*expiresAt) {
-		rep.Verdict = VerdictExpired
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Issues = append(rep.Issues, Issue{
-			Code:   ReasonExpired,
-			Detail: fmt.Sprintf("expired at %s (evaluated at %s)", opts.ExpiresAtUTC, nowUTC),
-		})
-		rep.Summary = fmt.Sprintf("Expired: validity window ended at %s.", opts.ExpiresAtUTC)
-		return rep
-	}
-	if opts.MaxAgeSeconds > 0 && createdAt != nil {
-		deadline := createdAt.Add(time.Duration(opts.MaxAgeSeconds) * time.Second)
-		if !evalNow.Before(deadline) {
-			rep.Verdict = VerdictExpired
-			rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-			rep.Issues = append(rep.Issues, Issue{
-				Code:   ReasonExpired,
-				Detail: fmt.Sprintf("exceeded max_age_seconds=%d (created %s, deadline %s, evaluated %s)", opts.MaxAgeSeconds, opts.CreatedAtUTC, deadline.Format(time.RFC3339Nano), nowUTC),
-			})
-			rep.Summary = fmt.Sprintf("Expired: age exceeded max_age_seconds=%d.", opts.MaxAgeSeconds)
-			return rep
-		}
-	}
-	if opts.BaseVerdict == VerdictExpired {
-		rep.Verdict = VerdictExpired
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		rep.Summary = "Expired reproduction state."
-		return rep
-	}
-
-	// Precedence 3: Explicit upstream staleness.
-	if strings.TrimSpace(opts.StaleReason) != "" || opts.BaseVerdict == VerdictStale {
-		rep.Verdict = VerdictStale
-		rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-		if strings.TrimSpace(opts.StaleReason) != "" {
-			rep.Issues = append(rep.Issues, Issue{
-				Code:   ReasonStale,
-				Detail: strings.TrimSpace(opts.StaleReason),
-			})
-			rep.Summary = fmt.Sprintf("Stale: %s", strings.TrimSpace(opts.StaleReason))
-		} else {
-			rep.Summary = "Stale reproduction state."
-		}
-		return rep
-	}
-
-	// Precedence 4: Preserve base verdict.
-	rep.Verdict = opts.BaseVerdict
-	rep.Status = LifecycleStatusForVerdict(rep.Verdict)
-	rep.Summary = fmt.Sprintf("Lifecycle state active (%s).", rep.Verdict)
+	rep.Issues = fromFariIssues(out.Issues)
 	return rep
 }
 
 func validateRevocationPayloadFields(p RevocationPayload) error {
-	if p.Schema != RevocationPayloadSchema {
-		return fmt.Errorf("%w: unexpected revocation payload schema %q", ErrInvalidRevocation, p.Schema)
-	}
-	switch p.TargetKind {
-	case RevocationTargetSignerID,
-		RevocationTargetEd25519SHA256,
-		RevocationTargetArtifactSHA256,
-		RevocationTargetRecipeDigest,
-		RevocationTargetCapsuleSHA256:
-	default:
-		return fmt.Errorf("%w: unsupported revocation target_kind %q", ErrInvalidRevocation, p.TargetKind)
-	}
-	if err := ValidateSHA256(p.TargetValue); err != nil {
-		return fmt.Errorf("%w: target_value: %v", ErrInvalidRevocation, err)
-	}
-	if err := validateTextField("reason", p.Reason, MaxRecipeNoteBytes); err != nil {
+	_, tsErr := ParseTimestampUTC(p.EffectiveAtUTC)
+	res, err := corequorumfari.TryValidateRevocationPayload(p.Schema, p.TargetKind, p.TargetValue, p.Reason, utf8.ValidString(p.Reason), tsErr == nil, p.IssuerID)
+	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRevocation, err)
 	}
-	if _, err := ParseTimestampUTC(p.EffectiveAtUTC); err != nil {
-		return fmt.Errorf("%w: effective_at_utc: %v", ErrInvalidRevocation, err)
-	}
-	if err := ValidateSHA256(p.IssuerID); err != nil {
-		return fmt.Errorf("%w: issuer_id: %v", ErrInvalidRevocation, err)
+	if !res.Ok {
+		return fmt.Errorf("%w: %s", ErrInvalidRevocation, res.Message)
 	}
 	return nil
 }

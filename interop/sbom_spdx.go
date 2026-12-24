@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
-	"github.com/WillBeebe/speculum"
+	interopfari "github.com/WillBeebe/speculum/internal/fari5wave4/interop"
 )
 
 const (
@@ -204,11 +205,16 @@ func ExportSPDX23(input ProvenanceInput, extraPkgs ...CanonicalPackage) (SPDX23D
 
 	pkgs := make([]SPDX23Package, 0, 1+len(extraPkgs))
 	pkgs = append(pkgs, primary)
-	sortedExtra := sortCanonicalPackages(extraPkgs)
-	for i, ep := range sortedExtra {
+	for i, ep := range extraPkgs {
 		if err := validateSBOMPackageEntry(fmt.Sprintf("extra_pkg[%d]", i), ep); err != nil {
 			return SPDX23Document{}, err
 		}
+	}
+	sortedExtra, err := sortCanonicalPackages(extraPkgs)
+	if err != nil {
+		return SPDX23Document{}, err
+	}
+	for _, ep := range sortedExtra {
 		spdxID := ep.ID
 		if spdxID == "" || !strings.HasPrefix(spdxID, "SPDXRef-") {
 			spdxID = "SPDXRef-Package-" + deterministicPkgSuffix(ep)
@@ -278,153 +284,139 @@ func ParseSPDX23(raw []byte) (CanonicalSBOM, error) {
 	if err := decodeStrictJSON(raw, &doc, true); err != nil {
 		return CanonicalSBOM{}, err
 	}
-	if doc.SPDXVersion != SPDX23Version {
-		return CanonicalSBOM{}, wrapUnsupported("spdxVersion must be %q, got %q", SPDX23Version, doc.SPDXVersion)
-	}
-	if doc.DataLicense != SPDXDataLicense {
-		return CanonicalSBOM{}, wrapInvalid("SPDX 2.3 dataLicense must be %q, got %q", SPDXDataLicense, doc.DataLicense)
-	}
-	if doc.SPDXID != SPDXDocumentID {
-		return CanonicalSBOM{}, wrapInvalid("SPDX 2.3 root SPDXID must be %q, got %q", SPDXDocumentID, doc.SPDXID)
-	}
-	if err := validateCleanText("spdx.name", doc.Name, MaxNameBytes, false); err != nil {
-		return CanonicalSBOM{}, err
-	}
-	if err := validateCleanText("spdx.documentNamespace", doc.DocumentNamespace, MaxNameBytes, false); err != nil {
-		return CanonicalSBOM{}, err
-	}
-	if err := validateRFC3339("spdx.creationInfo.created", doc.CreationInfo.Created, false); err != nil {
-		return CanonicalSBOM{}, err
-	}
-	if len(doc.CreationInfo.Creators) == 0 {
-		return CanonicalSBOM{}, wrapMissing("spdx.creationInfo.creators must not be empty")
-	}
-	for i, c := range doc.CreationInfo.Creators {
-		if err := validateCleanText(fmt.Sprintf("spdx.creationInfo.creators[%d]", i), c, MaxNameBytes, false); err != nil {
-			return CanonicalSBOM{}, err
-		}
-	}
-	if len(doc.Packages) == 0 && len(doc.Files) == 0 {
-		return CanonicalSBOM{}, wrapMissing("SPDX 2.3 document must contain at least one package or file")
-	}
 	if len(doc.Packages)+len(doc.Files) > MaxSBOMElements {
 		return CanonicalSBOM{}, wrapInvalid("SPDX 2.3 element count exceeds %d", MaxSBOMElements)
 	}
-
-	seenIDs := map[string]struct{}{doc.SPDXID: {}}
-	describesSet := make(map[string]struct{}, len(doc.DocumentDescribes))
-	for _, id := range doc.DocumentDescribes {
-		describesSet[id] = struct{}{}
+	createdErr := validateRFC3339("spdx.creationInfo.created", doc.CreationInfo.Created, false)
+	uok := utf8.ValidString(doc.SPDXVersion) && utf8.ValidString(doc.DataLicense) && utf8.ValidString(doc.SPDXID) && utf8.ValidString(doc.Name) && utf8.ValidString(doc.DocumentNamespace)
+	hdr, ferr := interopfari.TryValidateSpdx23Header(doc.SPDXVersion, doc.DataLicense, doc.SPDXID, doc.Name, doc.DocumentNamespace, createdErr == nil, uint64(len(doc.CreationInfo.Creators)), uok)
+	if ferr != nil {
+		return CanonicalSBOM{}, wrapInvalid("spdx23: %v", ferr)
 	}
-	primaryAssigned := false
-	pkgs := make([]CanonicalPackage, 0, len(doc.Packages)+len(doc.Files))
+	if !hdr.Ok {
+		if createdErr != nil && hdr.Message == "spdx.creationInfo.created invalid" {
+			return CanonicalSBOM{}, createdErr
+		}
+		return CanonicalSBOM{}, fromInteropErr(hdr.Kind, hdr.Message)
+	}
+	for _, c := range doc.CreationInfo.Creators {
+		if err := validateCleanText("spdx.creationInfo.creators", c, MaxNameBytes, false); err != nil {
+			return CanonicalSBOM{}, err
+		}
+	}
+	if len(doc.Packages)+len(doc.Files) == 0 {
+		return CanonicalSBOM{}, wrapMissing("SPDX 2.3 document must contain at least one package or file")
+	}
 	props := make(map[string]string)
-
-	if err := collectSPDX23Annotations(doc.Annotations, props); err != nil {
+	if err := mergeSPDX23Anns(props, doc.Annotations); err != nil {
 		return CanonicalSBOM{}, err
 	}
-
+	seenIDs := map[string]bool{doc.SPDXID: true}
+	descSet := make(map[string]bool, len(doc.DocumentDescribes))
+	for _, id := range doc.DocumentDescribes {
+		descSet[id] = true
+	}
+	pkgs := make([]CanonicalPackage, 0, len(doc.Packages)+len(doc.Files))
+	primDone := false
 	for i, p := range doc.Packages {
-		label := fmt.Sprintf("spdx.packages[%d]", i)
-		if err := validateCleanText(label+".name", p.Name, MaxNameBytes, false); err != nil {
+		pu := utf8.ValidString(p.Name) && utf8.ValidString(p.SPDXID) && utf8.ValidString(p.VersionInfo) && utf8.ValidString(p.Supplier)
+		pr, perr := interopfari.TryValidateSpdx23Pkg(p.Name, p.SPDXID, p.VersionInfo, p.Supplier, pu)
+		if err := checkInteropResult("spdx23", pr, perr); err != nil {
 			return CanonicalSBOM{}, err
 		}
-		if err := validateSPDXID(label+".SPDXID", p.SPDXID, seenIDs); err != nil {
-			return CanonicalSBOM{}, err
+		if seenIDs[p.SPDXID] {
+			return CanonicalSBOM{}, fromInteropErr("invalid", "invalid or duplicate SPDXID")
 		}
-		if err := validateCleanText(label+".versionInfo", p.VersionInfo, MaxNameBytes, true); err != nil {
-			return CanonicalSBOM{}, err
-		}
-		if err := validateCleanText(label+".supplier", p.Supplier, MaxNameBytes, true); err != nil {
-			return CanonicalSBOM{}, err
-		}
-		digests, err := parseSPDX23Checksums(label, p.Checksums)
+		seenIDs[p.SPDXID] = true
+		digs, shaHex, err := parseDigestsKV(packSPDX23Checksums(p.Checksums))
 		if err != nil {
 			return CanonicalSBOM{}, err
 		}
 		var purl string
-		for j, ref := range p.ExternalRefs {
-			if err := validateCleanText(fmt.Sprintf("%s.externalRefs[%d].referenceType", label, j), ref.ReferenceType, MaxNameBytes, false); err != nil {
-				return CanonicalSBOM{}, err
+		for _, r := range p.ExternalRefs {
+			er, eerr := interopfari.TryValidateSpdx23ExtRef(r.ReferenceType, r.ReferenceLocator, utf8.ValidString(r.ReferenceType) && utf8.ValidString(r.ReferenceLocator))
+			if eerr = checkInteropResult("spdx23", interopfari.InteropErr{Ok: er.Ok, Kind: er.Kind, Message: er.Message}, eerr); eerr != nil {
+				return CanonicalSBOM{}, eerr
 			}
-			if err := validateCleanText(fmt.Sprintf("%s.externalRefs[%d].referenceLocator", label, j), ref.ReferenceLocator, MaxPropertyValueBytes, false); err != nil {
-				return CanonicalSBOM{}, err
-			}
-			if ref.ReferenceType == "purl" && purl == "" {
-				purl = ref.ReferenceLocator
-			} else if strings.HasPrefix(ref.ReferenceType, "speculum:") {
-				if err := setUniqueSpeculumProp(props, ref.ReferenceType, ref.ReferenceLocator); err != nil {
+			if er.IsPurl && purl == "" {
+				purl = er.Value
+			} else if er.IsSpeculum {
+				if err := recordSpeculumProp(props, er.Key, er.Value); err != nil {
 					return CanonicalSBOM{}, err
 				}
 			}
 		}
-		if err := collectSPDX23Annotations(p.Annotations, props); err != nil {
+		if err := mergeSPDX23Anns(props, p.Annotations); err != nil {
 			return CanonicalSBOM{}, err
 		}
-		_, isDescribed := describesSet[p.SPDXID]
-		isPrimary := !primaryAssigned && (isDescribed || len(describesSet) == 0 && i == 0)
-		if isPrimary {
-			primaryAssigned = true
-		}
+		isPrim := !primDone && (descSet[p.SPDXID] || (len(doc.DocumentDescribes) == 0 && i == 0))
+		primDone = primDone || isPrim
 		pkgs = append(pkgs, CanonicalPackage{
-			ID:        p.SPDXID,
-			Name:      p.Name,
-			Version:   p.VersionInfo,
-			Kind:      "package",
-			PURL:      purl,
-			SHA256:    digests["sha256"],
-			Digests:   digests,
-			Supplier:  p.Supplier,
-			IsPrimary: isPrimary,
+			ID: p.SPDXID, Name: p.Name, Version: p.VersionInfo, Kind: "package",
+			PURL: purl, SHA256: shaHex, Digests: digs, Supplier: p.Supplier, IsPrimary: isPrim,
 		})
 	}
-
-	for i, f := range doc.Files {
-		label := fmt.Sprintf("spdx.files[%d]", i)
-		if err := validateCleanText(label+".fileName", f.FileName, MaxNameBytes, false); err != nil {
+	for _, f := range doc.Files {
+		fu := utf8.ValidString(f.FileName) && utf8.ValidString(f.SPDXID)
+		fr, ferr := interopfari.TryValidateSpdx23File(f.FileName, f.SPDXID, fu)
+		if err := checkInteropResult("spdx23", fr, ferr); err != nil {
 			return CanonicalSBOM{}, err
 		}
-		if err := validateSPDXID(label+".SPDXID", f.SPDXID, seenIDs); err != nil {
-			return CanonicalSBOM{}, err
+		if seenIDs[f.SPDXID] {
+			return CanonicalSBOM{}, fromInteropErr("invalid", "invalid or duplicate SPDXID")
 		}
-		digests, err := parseSPDX23Checksums(label, f.Checksums)
+		seenIDs[f.SPDXID] = true
+		digs, shaHex, err := parseDigestsKV(packSPDX23Checksums(f.Checksums))
 		if err != nil {
 			return CanonicalSBOM{}, err
 		}
-		if err := collectSPDX23Annotations(f.Annotations, props); err != nil {
+		if err := mergeSPDX23Anns(props, f.Annotations); err != nil {
 			return CanonicalSBOM{}, err
 		}
-		_, isDescribed := describesSet[f.SPDXID]
-		isPrimary := !primaryAssigned && isDescribed
-		if isPrimary {
-			primaryAssigned = true
-		}
+		isPrim := !primDone && descSet[f.SPDXID]
+		primDone = primDone || isPrim
 		pkgs = append(pkgs, CanonicalPackage{
-			ID:        f.SPDXID,
-			Name:      f.FileName,
-			Kind:      "file",
-			SHA256:    digests["sha256"],
-			Digests:   digests,
-			IsPrimary: isPrimary,
+			ID: f.SPDXID, Name: f.FileName, Kind: "file",
+			SHA256: shaHex, Digests: digs, IsPrimary: isPrim,
 		})
 	}
-
-	if len(props) == 0 {
-		props = nil
-	}
 	out := CanonicalSBOM{
-		Format:       SBOMFormatSPDX23,
-		SpecVersion:  doc.SPDXVersion,
-		DocumentID:   doc.DocumentNamespace,
-		Name:         doc.Name,
-		CreatedAtUTC: doc.CreationInfo.Created,
-		Packages:     pkgs,
-		Properties:   props,
+		Format: SBOMFormatSPDX23, SpecVersion: doc.SPDXVersion, DocumentID: doc.DocumentNamespace,
+		Name: doc.Name, CreatedAtUTC: doc.CreationInfo.Created, Packages: pkgs, Properties: props,
 	}
 	if err := finalizeCanonicalSBOM(&out, raw); err != nil {
 		return CanonicalSBOM{}, err
 	}
 	return out, nil
+}
+
+func applySpeculumKV(props map[string]string, ctx string, r interopfari.KVParseResult, err error) error {
+	if _, cerr := checkKVResult(ctx, r, err); cerr != nil {
+		return cerr
+	}
+	if r.IsSpeculum {
+		return recordSpeculumProp(props, r.Key, r.Value)
+	}
+	return nil
+}
+
+func mergeSPDX23Anns(props map[string]string, in []SPDX23Annotation) error {
+	for _, a := range in {
+		dateOK := validateRFC3339("annotationDate", a.AnnotationDate, true) == nil
+		ar, err := interopfari.TryParseSpdx23Annotation(a.AnnotationDate != "", dateOK, a.Comment, utf8.ValidString(a.Comment))
+		if err := applySpeculumKV(props, "spdx23", ar, err); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func packSPDX23Checksums(in []SPDX23Checksum) []interopfari.KVItem {
+	out := make([]interopfari.KVItem, len(in))
+	for i, c := range in {
+		out[i] = interopfari.KVItem{Key: c.Algorithm, Value: c.ChecksumValue}
+	}
+	return out
 }
 
 // ExportSPDX30 builds a valid SPDX 3.0 JSON-LD document from Speculum
@@ -457,11 +449,16 @@ func ExportSPDX30(input ProvenanceInput, extraPkgs ...CanonicalPackage) (SPDX30D
 		},
 	})
 
-	sortedExtra := sortCanonicalPackages(extraPkgs)
-	for i, ep := range sortedExtra {
+	for i, ep := range extraPkgs {
 		if err := validateSBOMPackageEntry(fmt.Sprintf("extra_pkg[%d]", i), ep); err != nil {
 			return SPDX30Document{}, err
 		}
+	}
+	sortedExtra, err := sortCanonicalPackages(extraPkgs)
+	if err != nil {
+		return SPDX30Document{}, err
+	}
+	for _, ep := range sortedExtra {
 		elID := ep.ID
 		if elID == "" {
 			elID = fmt.Sprintf("%s/dep-%s", pkgBase, deterministicPkgSuffix(ep))
@@ -601,8 +598,6 @@ func ParseSPDX30(raw []byte) (CanonicalSBOM, error) {
 	var docElem *SPDX30Element
 	var docCreatedAt string
 	var docSpecVersion string
-	rootSet := make(map[string]struct{})
-	props := make(map[string]string)
 
 	for i := range doc.Graph {
 		el := &doc.Graph[i]
@@ -618,19 +613,12 @@ func ParseSPDX30(raw []byte) (CanonicalSBOM, error) {
 			if docElem != nil {
 				return CanonicalSBOM{}, wrapInvalid("SPDX 3.0 @graph contains multiple SpdxDocument elements")
 			}
-			elID := firstNonEmpty(el.SpdxID, el.AtID)
-			if elID == "" {
+			if firstNonEmpty(el.SpdxID, el.AtID) == "" {
 				return CanonicalSBOM{}, wrapMissing("SPDX 3.0 SpdxDocument missing spdxId/@id")
 			}
 			docElem = el
 			docCreatedAt = ci.Created
 			docSpecVersion = ci.SpecVersion
-			for _, r := range el.RootElement {
-				rootSet[r] = struct{}{}
-			}
-			if err := collectSPDX30SpeculumProps(el, props); err != nil {
-				return CanonicalSBOM{}, err
-			}
 		}
 	}
 
@@ -638,76 +626,60 @@ func ParseSPDX30(raw []byte) (CanonicalSBOM, error) {
 		return CanonicalSBOM{}, wrapMissing("SPDX 3.0 @graph missing SpdxDocument element")
 	}
 
-	pkgs := make([]CanonicalPackage, 0)
-	primaryAssigned := false
-
+	props := make(map[string]string)
+	if err := mergeSPDX30Props(props, docElem.ExternalIdentifier, docElem.Comment); err != nil {
+		return CanonicalSBOM{}, err
+	}
+	rootSet := make(map[string]bool, len(docElem.RootElement))
+	for _, r := range docElem.RootElement {
+		rootSet[r] = true
+	}
+	var pkgs []CanonicalPackage
+	primDone := false
 	for i := range doc.Graph {
 		el := &doc.Graph[i]
 		elType := firstNonEmpty(el.Type, el.AtType)
-		kind, isPkg := spdx30PackageKind(elType)
-		if !isPkg {
+		pk, perr := interopfari.TrySpdx30PackageKind(elType)
+		if perr != nil || !pk.F1 {
 			continue
 		}
-		label := fmt.Sprintf("spdx3.@graph[%d]", i)
 		elID := firstNonEmpty(el.SpdxID, el.AtID)
-		if elID == "" {
-			return CanonicalSBOM{}, wrapMissing("%s missing spdxId/@id", label)
-		}
-		if err := validateCleanText(label+".name", el.Name, MaxNameBytes, false); err != nil {
-			return CanonicalSBOM{}, err
-		}
-		version := firstNonEmpty(el.SoftwarePackageVersion, el.PackageVersion)
-		if err := validateCleanText(label+".version", version, MaxNameBytes, true); err != nil {
-			return CanonicalSBOM{}, err
-		}
+		ver := firstNonEmpty(el.SoftwarePackageVersion, el.PackageVersion)
 		purl := firstNonEmpty(el.SoftwarePackageURL, el.PackageURL)
-		if err := validateCleanText(label+".purl", purl, MaxPropertyValueBytes, true); err != nil {
+		eu := utf8.ValidString(elID) && utf8.ValidString(el.Name) && utf8.ValidString(ver) && utf8.ValidString(purl) && utf8.ValidString(el.SuppliedBy)
+		vr, verr := interopfari.TryValidateSpdx30Pkg(elID, el.Name, ver, purl, el.SuppliedBy, eu)
+		if err := checkInteropResult("spdx30", vr, verr); err != nil {
 			return CanonicalSBOM{}, err
 		}
-		if err := validateCleanText(label+".suppliedBy", el.SuppliedBy, MaxNameBytes, true); err != nil {
-			return CanonicalSBOM{}, err
+		var hp []interopfari.KVItem
+		for _, m := range el.VerifiedUsing {
+			ht := firstNonEmpty(m.Type, m.AtType)
+			if ht != "" && ht != "Hash" && ht != "IntegrityMethod" {
+				continue
+			}
+			hp = append(hp, interopfari.KVItem{Key: m.Algorithm, Value: m.HashValue})
 		}
-		digests, err := parseSPDX30Hashes(label, el.VerifiedUsing)
+		digs, shaHex, err := parseDigestsKV(hp)
 		if err != nil {
 			return CanonicalSBOM{}, err
 		}
-		if err := collectSPDX30SpeculumProps(el, props); err != nil {
+		if err := mergeSPDX30Props(props, el.ExternalIdentifier, el.Comment); err != nil {
 			return CanonicalSBOM{}, err
 		}
-		_, inRoot := rootSet[elID]
-		isPrimary := !primaryAssigned && (inRoot || len(rootSet) == 0 && len(pkgs) == 0)
-		if isPrimary {
-			primaryAssigned = true
-		}
+		isPrim := !primDone && (rootSet[elID] || (len(docElem.RootElement) == 0 && len(pkgs) == 0))
+		primDone = primDone || isPrim
 		pkgs = append(pkgs, CanonicalPackage{
-			ID:        elID,
-			Name:      el.Name,
-			Version:   version,
-			Kind:      kind,
-			PURL:      purl,
-			SHA256:    digests["sha256"],
-			Digests:   digests,
-			Supplier:  el.SuppliedBy,
-			IsPrimary: isPrimary,
+			ID: elID, Name: el.Name, Version: ver, Kind: pk.F0,
+			PURL: purl, SHA256: shaHex, Digests: digs, Supplier: el.SuppliedBy, IsPrimary: isPrim,
 		})
 	}
-
 	if len(pkgs) == 0 {
 		return CanonicalSBOM{}, wrapMissing("SPDX 3.0 @graph must contain at least one Package or File element")
 	}
-	if len(props) == 0 {
-		props = nil
-	}
-
-	docID := firstNonEmpty(docElem.SpdxID, docElem.AtID)
 	out := CanonicalSBOM{
-		Format:       SBOMFormatSPDX30,
-		SpecVersion:  docSpecVersion,
-		DocumentID:   docID,
-		Name:         docElem.Name,
-		CreatedAtUTC: docCreatedAt,
-		Packages:     pkgs,
-		Properties:   props,
+		Format: SBOMFormatSPDX30, SpecVersion: docSpecVersion,
+		DocumentID: firstNonEmpty(docElem.SpdxID, docElem.AtID), Name: docElem.Name,
+		CreatedAtUTC: docCreatedAt, Packages: pkgs, Properties: props,
 	}
 	if err := finalizeCanonicalSBOM(&out, raw); err != nil {
 		return CanonicalSBOM{}, err
@@ -715,52 +687,17 @@ func ParseSPDX30(raw []byte) (CanonicalSBOM, error) {
 	return out, nil
 }
 
-func validateSPDXID(label, id string, seen map[string]struct{}) error {
-	if err := validateCleanText(label, id, MaxNameBytes, false); err != nil {
-		return err
-	}
-	if !strings.HasPrefix(id, "SPDXRef-") {
-		return wrapInvalid("%s %q must start with \"SPDXRef-\"", label, id)
-	}
-	if _, dup := seen[id]; dup {
-		return wrapInvalid("duplicate SPDXID %q", id)
-	}
-	seen[id] = struct{}{}
-	return nil
-}
-
-func parseSPDX23Checksums(label string, checksums []SPDX23Checksum) (map[string]string, error) {
-	if len(checksums) == 0 {
-		return nil, nil
-	}
-	digests := make(map[string]string, len(checksums))
-	for j, cs := range checksums {
-		normAlg, normHex, err := normalizeDigestEntry(fmt.Sprintf("%s.checksums[%d]", label, j), cs.Algorithm, cs.ChecksumValue)
-		if err != nil {
-			return nil, err
-		}
-		if prev, dup := digests[normAlg]; dup && prev != normHex {
-			return nil, wrapInvalid("%s has conflicting %s checksums", label, normAlg)
-		}
-		digests[normAlg] = normHex
-	}
-	return digests, nil
-}
-
-func collectSPDX23Annotations(anns []SPDX23Annotation, props map[string]string) error {
-	for i, a := range anns {
-		if err := validateRFC3339(fmt.Sprintf("annotation[%d].annotationDate", i), a.AnnotationDate, true); err != nil {
+func mergeSPDX30Props(props map[string]string, extIDs []SPDX30ExternalIdentifier, comment string) error {
+	for _, eid := range extIDs {
+		er, err := interopfari.TryParseSpdx30ExtId(eid.Identifier, utf8.ValidString(eid.Identifier))
+		if err := applySpeculumKV(props, "spdx30", er, err); err != nil {
 			return err
 		}
-		if err := validateCleanText(fmt.Sprintf("annotation[%d].comment", i), a.Comment, MaxPropertyValueBytes, true); err != nil {
-			return err
-		}
-		if strings.HasPrefix(a.Comment, "speculum:") {
-			k, v, ok := strings.Cut(a.Comment, "=")
-			if !ok {
-				return wrapInvalid("speculum annotation %q must have format speculum:<key>=<value>", a.Comment)
-			}
-			if err := setUniqueSpeculumProp(props, k, v); err != nil {
+	}
+	if comment != "" {
+		for _, line := range strings.Split(comment, "\n") {
+			cr, err := interopfari.TryParseSpdx30CommentLine(line, utf8.ValidString(line))
+			if err := applySpeculumKV(props, "spdx30", cr, err); err != nil {
 				return err
 			}
 		}
@@ -768,38 +705,12 @@ func collectSPDX23Annotations(anns []SPDX23Annotation, props map[string]string) 
 	return nil
 }
 
-func setUniqueSpeculumProp(props map[string]string, key, val string) error {
-	if err := validateCleanText("speculum_property.key", key, speculum.MaxLabelBytes, false); err != nil {
-		return err
-	}
-	if err := validateCleanText("speculum_property.value", val, MaxPropertyValueBytes, true); err != nil {
-		return err
-	}
-	if prev, exists := props[key]; exists {
-		if prev != val {
-			return wrapInvalid("conflicting duplicate property %q", key)
-		}
-		return wrapInvalid("duplicate property %q", key)
-	}
-	props[key] = val
-	return nil
-}
-
 func spdx23AlgName(normAlg string) string {
-	switch normAlg {
-	case "sha256":
-		return "SHA256"
-	case "sha384":
-		return "SHA384"
-	case "sha512":
-		return "SHA512"
-	case "sha1":
-		return "SHA1"
-	case "md5":
-		return "MD5"
-	default:
+	s, err := interopfari.TrySpdx23AlgName(normAlg)
+	if err != nil {
 		return strings.ToUpper(normAlg)
 	}
+	return s
 }
 
 func validateSPDX30Context(raw json.RawMessage) error {
@@ -827,7 +738,8 @@ func validateSPDX30Context(raw json.RawMessage) error {
 }
 
 func isSPDX30ContextURL(s string) bool {
-	return strings.HasPrefix(s, "https://spdx.org/rdf/3.0") || strings.HasPrefix(s, "http://spdx.org/rdf/3.0")
+	ok, err := interopfari.TryIsSpdx30ContextUrl(s)
+	return err == nil && ok
 }
 
 func validateSPDX30CreationInfo(label string, ci SPDX30CreationInfo) error {
@@ -872,69 +784,4 @@ func resolveSPDX30CreationInfo(label string, raw json.RawMessage, refs map[strin
 		return SPDX30CreationInfo{}, err
 	}
 	return inline, nil
-}
-
-func spdx30PackageKind(t string) (string, bool) {
-	switch t {
-	case "software_Package", "Package", "software:Package":
-		return "package", true
-	case "software_File", "File", "software:File":
-		return "file", true
-	default:
-		return "", false
-	}
-}
-
-func parseSPDX30Hashes(label string, methods []SPDX30IntegrityMethod) (map[string]string, error) {
-	if len(methods) == 0 {
-		return nil, nil
-	}
-	digests := make(map[string]string, len(methods))
-	for j, m := range methods {
-		t := firstNonEmpty(m.Type, m.AtType)
-		if t != "" && t != "Hash" && t != "IntegrityMethod" {
-			continue
-		}
-		normAlg, normHex, err := normalizeDigestEntry(fmt.Sprintf("%s.verifiedUsing[%d]", label, j), m.Algorithm, m.HashValue)
-		if err != nil {
-			return nil, err
-		}
-		if prev, dup := digests[normAlg]; dup && prev != normHex {
-			return nil, wrapInvalid("%s has conflicting %s digests", label, normAlg)
-		}
-		digests[normAlg] = normHex
-	}
-	return digests, nil
-}
-
-func collectSPDX30SpeculumProps(el *SPDX30Element, props map[string]string) error {
-	for _, eid := range el.ExternalIdentifier {
-		if err := validateCleanText("externalIdentifier.identifier", eid.Identifier, MaxPropertyValueBytes, true); err != nil {
-			return err
-		}
-		if strings.HasPrefix(eid.Identifier, "speculum:") {
-			k, v, ok := strings.Cut(eid.Identifier, "=")
-			if !ok {
-				return wrapInvalid("speculum externalIdentifier %q must have format speculum:<key>=<value>", eid.Identifier)
-			}
-			if err := setUniqueSpeculumProp(props, k, v); err != nil {
-				return err
-			}
-		}
-	}
-	if el.Comment != "" {
-		for _, line := range strings.Split(el.Comment, "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "speculum:") {
-				k, v, ok := strings.Cut(line, "=")
-				if !ok {
-					return wrapInvalid("speculum comment line %q must have format speculum:<key>=<value>", line)
-				}
-				if err := setUniqueSpeculumProp(props, k, v); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
 }

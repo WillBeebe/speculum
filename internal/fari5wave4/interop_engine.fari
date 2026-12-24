@@ -1,0 +1,1573 @@
+fari 5
+
+export application speculum_interop_engine
+
+profile
+    name "speculum_interop_engine"
+    max_loop_steps 8388608
+    max_alloc_bytes 134217728
+    max_call_depth 48
+end
+
+export record InteropErr
+    ok: Bool
+    kind: Utf8<0, 32>
+    message: Utf8<0, 512>
+end
+
+export record KVItem
+    key: Utf8<0, 512>
+    value: Utf8<0, 4096>
+end
+
+export record NormDigestResult
+    ok: Bool
+    kind: Utf8<0, 32>
+    message: Utf8<0, 512>
+    alg: Utf8<0, 64>
+    hex_val: Utf8<0, 512>
+end
+
+export record DigestMapResult
+    ok: Bool
+    kind: Utf8<0, 32>
+    message: Utf8<0, 512>
+    entries: Seq<KVItem, 0, 64>
+    sha256: Utf8<0, 128>
+end
+
+export record CanonPkg
+    id: Utf8<0, 512>
+    name: Utf8<0, 1025>
+    version: Utf8<0, 512>
+    kind: Utf8<0, 64>
+    purl: Utf8<0, 4096>
+    sha256: Utf8<0, 128>
+    supplier: Utf8<0, 512>
+    is_primary: Bool
+    digests: Seq<KVItem, 0, 64>
+end
+
+export record CanonPkgSortKey
+    is_primary: Bool
+    name: Utf8<0, 1025>
+    version: Utf8<0, 512>
+    sha256: Utf8<0, 128>
+    purl: Utf8<0, 4096>
+    id: Utf8<0, 512>
+end
+
+export record BindSBOMReq
+    expected_artifact_sha256: Utf8<0, 128>
+    expected_artifact_name: Utf8<0, 1025>
+    require_primary: Bool
+    expected_source_rev: Utf8<0, 512>
+    expected_recipe_digest: Utf8<0, 128>
+    expected_method: Utf8<0, 128>
+    expected_method_policy_sha256: Utf8<0, 128>
+    require_speculum_props: Bool
+    expected_env: Seq<KVItem, 0, 128>
+end
+
+export record BindSBOMResult
+    ok: Bool
+    kind: Utf8<0, 32>
+    message: Utf8<0, 512>
+    primary_name: Utf8<0, 1025>
+    bound_artifact_sha256: Utf8<0, 128>
+    speculum_props: Seq<KVItem, 0, 512>
+    env_claims: Seq<KVItem, 0, 512>
+end
+
+export record CDXHeaderResult
+    ok: Bool
+    kind: Utf8<0, 32>
+    message: Utf8<0, 512>
+    format: Utf8<0, 32>
+end
+
+export record CDXCompResult
+    ok: Bool
+    kind: Utf8<0, 32>
+    message: Utf8<0, 512>
+    full_name: Utf8<0, 1025>
+end
+
+export record KVParseResult
+    ok: Bool
+    kind: Utf8<0, 32>
+    message: Utf8<0, 512>
+    is_speculum: Bool
+    is_purl: Bool
+    key: Utf8<0, 512>
+    value: Utf8<0, 4096>
+end
+
+# ---------------------------------------------------------------------------
+# Basic Helpers
+# ---------------------------------------------------------------------------
+
+pure fn ok_i() -> InteropErr
+    InteropErr { ok: true, kind: "ok", message: "" }
+end
+
+pure fn err_i(kind: Utf8<0, 32>, msg: Utf8<0, 512>) -> InteropErr
+    InteropErr { ok: false, kind: kind, message: msg }
+end
+
+pure fn concat_512(a: Utf8<0, 512>, b: Utf8<0, 512>) -> Utf8<0, 512>
+    let r: Result<Utf8<0, 512>, Unit> = a.concat(b)
+    match r
+        Ok(v) -> v
+        Err(_) -> a
+    end
+end
+
+pure fn slice_512(s: Utf8<0, 512>, lo: UInt64, hi: UInt64) -> Utf8<0, 512>
+    let r: Result<Utf8<0, 512>, Unit> = s.byte_slice(lo, hi)
+    match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+end
+
+pure fn slice_4096(s: Utf8<0, 4096>, lo: UInt64, hi: UInt64) -> Utf8<0, 4096>
+    let r: Result<Utf8<0, 4096>, Unit> = s.byte_slice(lo, hi)
+    match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+end
+
+pure fn concat_1025(a: Utf8<0, 1025>, b: Utf8<0, 1025>) -> Utf8<0, 1025>
+    let r: Result<Utf8<0, 1025>, Unit> = a.concat(b)
+    match r
+        Ok(v) -> v
+        Err(_) -> a
+    end
+end
+
+pure fn append_kv_512(xs: Seq<KVItem, 0, 512>, v: KVItem) -> Seq<KVItem, 0, 512>
+    let r: Result<Seq<KVItem, 0, 512>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn concat_64(a: Utf8<0, 64>, b: Utf8<0, 64>) -> Utf8<0, 64>
+    let r: Result<Utf8<0, 64>, Unit> = a.concat(b)
+    match r
+        Ok(v) -> v
+        Err(_) -> a
+    end
+end
+
+pure fn slice_64(s: Utf8<0, 64>, lo: UInt64, hi: UInt64) -> Utf8<0, 64>
+    let r: Result<Utf8<0, 64>, Unit> = s.byte_slice(lo, hi)
+    match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+end
+
+pure fn append_pkg_10000(xs: Seq<CanonPkg, 0, 10000>, v: CanonPkg) -> Seq<CanonPkg, 0, 10000>
+    let r: Result<Seq<CanonPkg, 0, 10000>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn map_put_64(m: Map<Utf8<0, 64>, Utf8<0, 512>, 64>, k: Utf8<0, 64>, v: Utf8<0, 512>) -> Map<Utf8<0, 64>, Utf8<0, 512>, 64>
+    let r: Result<Map<Utf8<0, 64>, Utf8<0, 512>, 64>, Unit> = m.put(k, v)
+    match r
+        Ok(out) -> out
+        Err(_) -> m
+    end
+end
+
+pure fn map_put_prop(m: Map<Utf8<0, 512>, Utf8<0, 4096>, 512>, k: Utf8<0, 512>, v: Utf8<0, 4096>) -> Map<Utf8<0, 512>, Utf8<0, 4096>, 512>
+    let r: Result<Map<Utf8<0, 512>, Utf8<0, 4096>, 512>, Unit> = m.put(k, v)
+    match r
+        Ok(out) -> out
+        Err(_) -> m
+    end
+end
+
+pure fn cmp_s4096(a: Utf8<0, 4096>, b: Utf8<0, 4096>) -> Int8
+    let na: UInt64 = a.byte_len()
+    let nb: UInt64 = b.byte_len()
+    let lim: UInt64 = if na < nb then na else nb end
+    repeat max_iters 4097 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= lim then
+            if na < nb then break -1i8 else if na > nb then break 1i8 else break 0i8 end end
+        end
+        let ba: UInt8 = a.byte_at(cur_i).unwrap_or(0u8)
+        let bb: UInt8 = b.byte_at(cur_i).unwrap_or(0u8)
+        if ba < bb then break -1i8 end
+        if ba > bb then break 1i8 end
+        continue(cur_i + 1u64)
+    end
+end
+
+pure fn cmp_kv(a: KVItem, b: KVItem) -> Int8
+    cmp_s4096(a.key, b.key)
+end
+
+export pure fn compare_canon_pkg_keys(a: CanonPkgSortKey, b: CanonPkgSortKey) -> Int8
+    if a.is_primary != b.is_primary then
+        if a.is_primary then
+            return -1i8
+        else
+            return 1i8
+        end
+    end
+    let c1: Int8 = cmp_s4096(a.name, b.name)
+    if c1 != 0i8 then
+        return c1
+    end
+    let c2: Int8 = cmp_s4096(a.version, b.version)
+    if c2 != 0i8 then
+        return c2
+    end
+    let c3: Int8 = cmp_s4096(a.sha256, b.sha256)
+    if c3 != 0i8 then
+        return c3
+    end
+    let c4: Int8 = cmp_s4096(a.purl, b.purl)
+    if c4 != 0i8 then
+        return c4
+    end
+    cmp_s4096(a.id, b.id)
+end
+
+pure fn cmp_pkg(a: CanonPkg, b: CanonPkg) -> Int8
+    compare_canon_pkg_keys(
+        CanonPkgSortKey { is_primary: a.is_primary, name: a.name, version: a.version, sha256: a.sha256, purl: a.purl, id: a.id },
+        CanonPkgSortKey { is_primary: b.is_primary, name: b.name, version: b.version, sha256: b.sha256, purl: b.purl, id: b.id }
+    )
+end
+
+pure fn is_lower_hex_b(b: UInt8) -> Bool
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+end
+
+pure fn is_hex_b(b: UInt8) -> Bool
+    is_lower_hex_b(b) || (b >= 65u8 && b <= 70u8)
+end
+
+pure fn lower_ascii_ch(b: UInt8) -> Utf8<0, 4>
+    if b < 65u8 || b > 90u8 then
+        return ""
+    end
+    let idx: UInt64 = (b - 65u8) as UInt64
+    let alpha: Utf8<0, 32> = "abcdefghijklmnopqrstuvwxyz"
+    let r: Result<Utf8<0, 4>, Unit> = alpha.byte_slice(idx, idx + 1u64)
+    match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+end
+
+pure fn upper_ascii_ch(b: UInt8) -> Utf8<0, 4>
+    if b < 97u8 || b > 122u8 then
+        return ""
+    end
+    let idx: UInt64 = (b - 97u8) as UInt64
+    let alpha: Utf8<0, 32> = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let r: Result<Utf8<0, 4>, Unit> = alpha.byte_slice(idx, idx + 1u64)
+    match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+end
+
+pure fn lower_ascii_str(s: Utf8<0, 512>) -> Utf8<0, 512>
+    let n: UInt64 = s.byte_len()
+    let res: (Utf8<0, 512>, UInt64) = repeat max_iters 513 with i: UInt64 = 0u64, rs: UInt64 = 0u64, acc: Utf8<0, 512> = ""
+        let cur_i: UInt64 = i
+        let cur_rs: UInt64 = rs
+        let cur_acc: Utf8<0, 512> = acc
+        if cur_i >= n then
+            break (cur_acc, cur_rs)
+        end
+        let b: UInt8 = s.byte_at(cur_i).unwrap_or(0u8)
+        if b >= 65u8 && b <= 90u8 then
+            let seg: Utf8<0, 512> = if cur_i > cur_rs then slice_512(s, cur_rs, cur_i) else "" end
+            let ch512: Utf8<0, 512> = lower_ascii_ch(b)
+            continue(cur_i + 1u64, cur_i + 1u64, concat_512(concat_512(cur_acc, seg), ch512))
+        else
+            continue(cur_i + 1u64, cur_rs, cur_acc)
+        end
+    end
+    if n > res.1 then
+        concat_512(res.0, slice_512(s, res.1, n))
+    else
+        res.0
+    end
+end
+
+pure fn upper_ascii_str_64(s: Utf8<0, 64>) -> Utf8<0, 64>
+    let n: UInt64 = s.byte_len()
+    let res: (Utf8<0, 64>, UInt64) = repeat max_iters 65 with i: UInt64 = 0u64, rs: UInt64 = 0u64, acc: Utf8<0, 64> = ""
+        let cur_i: UInt64 = i
+        let cur_rs: UInt64 = rs
+        let cur_acc: Utf8<0, 64> = acc
+        if cur_i >= n then
+            break (cur_acc, cur_rs)
+        end
+        let b: UInt8 = s.byte_at(cur_i).unwrap_or(0u8)
+        if b >= 97u8 && b <= 122u8 then
+            let seg: Utf8<0, 64> = if cur_i > cur_rs then slice_64(s, cur_rs, cur_i) else "" end
+            let ch64: Utf8<0, 64> = upper_ascii_ch(b)
+            continue(cur_i + 1u64, cur_i + 1u64, concat_64(concat_64(cur_acc, seg), ch64))
+        else
+            continue(cur_i + 1u64, cur_rs, cur_acc)
+        end
+    end
+    if n > res.1 then
+        concat_64(res.0, slice_64(s, res.1, n))
+    else
+        res.0
+    end
+end
+
+# ---------------------------------------------------------------------------
+# Errors & Digest Normalization
+# ---------------------------------------------------------------------------
+
+export pure fn validate_clean_text(name: Utf8<0, 512>, val: Utf8<0, 4096>, max_len: UInt64, allow_empty: Bool, utf8_ok: Bool) -> InteropErr
+    let n: UInt64 = val.byte_len()
+    if n == 0u64 then
+        if allow_empty then
+            return ok_i()
+        end
+        return err_i("missing", concat_512(name, " must not be empty"))
+    end
+    if !utf8_ok then
+        return err_i("invalid", concat_512(name, " is not valid UTF-8"))
+    end
+    if n > max_len then
+        return err_i("invalid", concat_512(name, " exceeds max bytes"))
+    end
+    if !str_eq(val.trim(), val) then
+        return err_i("invalid", concat_512(name, " must not have leading or trailing whitespace"))
+    end
+    let slen: UInt64 = val.scalar_len()
+    let ok_ctrl: Bool = repeat max_iters 4097 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= slen then
+            break true
+        end
+        let r: UInt32 = val.scalar_at(cur_i).unwrap_or(0u32)
+        if r < 32u32 || (r >= 127u32 && r <= 159u32) then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+    if !ok_ctrl then
+        return err_i("invalid", concat_512(name, " contains disallowed control characters"))
+    end
+    ok_i()
+end
+
+export pure fn validate_lower_hex(name: Utf8<0, 128>, val: Utf8<0, 512>, want_len: UInt64) -> InteropErr
+    let n: UInt64 = val.byte_len()
+    if n == 0u64 then
+        return err_i("missing", concat_512(name, " digest is empty"))
+    end
+    if n != want_len then
+        return err_i("invalid", concat_512(name, " has invalid lowercase hex length"))
+    end
+    let ok: Bool = repeat max_iters 513 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= want_len then
+            break true
+        end
+        if !is_lower_hex_b(val.byte_at(cur_i).unwrap_or(0u8)) then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+    if !ok then
+        return err_i("invalid", concat_512(name, " must contain only lowercase hex characters"))
+    end
+    ok_i()
+end
+
+export pure fn normalize_alg_name(alg: Utf8<0, 64>) -> Utf8<0, 64>
+    let low512: Utf8<0, 512> = lower_ascii_str(alg.trim())
+    let r: Result<Utf8<0, 64>, Unit> = low512.byte_slice(0u64, low512.byte_len())
+    let s: Utf8<0, 64> = match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+    if str_eq(s, "sha256") || str_eq(s, "sha-256") || str_eq(s, "sha2_256") then
+        return "sha256"
+    end
+    if str_eq(s, "sha384") || str_eq(s, "sha-384") || str_eq(s, "sha2_384") then
+        return "sha384"
+    end
+    if str_eq(s, "sha512") || str_eq(s, "sha-512") || str_eq(s, "sha2_512") then
+        return "sha512"
+    end
+    if str_eq(s, "sha1") || str_eq(s, "sha-1") then
+        return "sha1"
+    end
+    if str_eq(s, "md5") then
+        return "md5"
+    end
+    if str_eq(s, "gitcommit") || str_eq(s, "git_commit") then
+        return "gitCommit"
+    end
+    s
+end
+
+export pure fn expected_hex_len_for_alg(norm_alg: Utf8<0, 64>) -> (Int64, Bool)
+    if str_eq(norm_alg, "sha256") then
+        return (64i64, true)
+    end
+    if str_eq(norm_alg, "sha384") then
+        return (96i64, true)
+    end
+    if str_eq(norm_alg, "sha512") then
+        return (128i64, true)
+    end
+    if str_eq(norm_alg, "sha1") then
+        return (40i64, true)
+    end
+    if str_eq(norm_alg, "md5") then
+        return (32i64, true)
+    end
+    if str_eq(norm_alg, "gitCommit") then
+        return (40i64, true)
+    end
+    (0i64, false)
+end
+
+export pure fn normalize_hex_digest(alg: Utf8<0, 64>, val: Utf8<0, 512>) -> NormDigestResult
+    let norm_alg: Utf8<0, 64> = normalize_alg_name(alg)
+    if norm_alg.byte_len() == 0u64 then
+        return NormDigestResult { ok: false, kind: "invalid", message: "digest algorithm must not be empty", alg: "", hex_val: "" }
+    end
+    let n: UInt64 = val.byte_len()
+    let exp: (Int64, Bool) = expected_hex_len_for_alg(norm_alg)
+    if exp.1 then
+        if n != (exp.0 as UInt64) then
+            return NormDigestResult { ok: false, kind: "invalid", message: concat_512(norm_alg, " digest has wrong hex length"), alg: "", hex_val: "" }
+        end
+    else
+        if n == 0u64 || n % 2u64 != 0u64 then
+            return NormDigestResult { ok: false, kind: "invalid", message: concat_512(norm_alg, " digest has invalid hex length"), alg: "", hex_val: "" }
+        end
+    end
+    let ok_hex: Bool = repeat max_iters 513 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break true
+        end
+        if !is_hex_b(val.byte_at(cur_i).unwrap_or(0u8)) then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+    if !ok_hex then
+        return NormDigestResult { ok: false, kind: "invalid", message: concat_512(norm_alg, " digest is not valid hex"), alg: "", hex_val: "" }
+    end
+    NormDigestResult { ok: true, kind: "ok", message: "", alg: norm_alg, hex_val: lower_ascii_str(val) }
+end
+
+export pure fn parse_digest_ref(ref_str: Utf8<0, 512>, utf8_ok: Bool) -> NormDigestResult
+    let vc: InteropErr = validate_clean_text("digest_ref", ref_str, 512u64, false, utf8_ok)
+    if !vc.ok then
+        return NormDigestResult { ok: false, kind: vc.kind, message: vc.message, alg: "", hex_val: "" }
+    end
+    let n: UInt64 = ref_str.byte_len()
+    let col: (Int64, Int64) = repeat max_iters 513 with i: UInt64 = 0u64, pos: Int64 = -1i64, cnt: Int64 = 0i64
+        let cur_i: UInt64 = i
+        let cur_pos: Int64 = pos
+        let cur_cnt: Int64 = cnt
+        if cur_i >= n then
+            break (cur_pos, cur_cnt)
+        end
+        if ref_str.byte_at(cur_i).unwrap_or(0u8) == 58u8 then
+            continue(cur_i + 1u64, (cur_i as Int64), cur_cnt + 1i64)
+        else
+            continue(cur_i + 1u64, cur_pos, cur_cnt)
+        end
+    end
+    if col.1 != 1i64 || col.0 <= 0i64 || (col.0 as UInt64) + 1u64 >= n then
+        return NormDigestResult { ok: false, kind: "invalid", message: "digest_ref must have format <alg>:<hex>", alg: "", hex_val: "" }
+    end
+    let cpos: UInt64 = (col.0 as UInt64)
+    let r_alg: Result<Utf8<0, 64>, Unit> = ref_str.byte_slice(0u64, cpos)
+    let raw_alg: Utf8<0, 64> = match r_alg
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+    let hex_part: Utf8<0, 512> = ref_str.byte_slice(cpos + 1u64, n)
+    let norm_alg: Utf8<0, 64> = normalize_alg_name(raw_alg)
+    let exp: (Int64, Bool) = expected_hex_len_for_alg(norm_alg)
+    if !exp.1 then
+        return NormDigestResult { ok: false, kind: "unsupported", message: concat_512("unsupported digest algorithm ", raw_alg), alg: "", hex_val: "" }
+    end
+    let vh: InteropErr = validate_lower_hex("digest_ref", hex_part, (exp.0 as UInt64))
+    if !vh.ok then
+        return NormDigestResult { ok: false, kind: vh.kind, message: vh.message, alg: "", hex_val: "" }
+    end
+    NormDigestResult { ok: true, kind: "ok", message: "", alg: norm_alg, hex_val: hex_part }
+end
+
+export pure fn validate_digest_map(name: Utf8<0, 128>, items: Seq<KVItem, 0, 64>, require_sha256: Bool, utf8_ok: Bool) -> InteropErr
+    let n: UInt64 = items.len()
+    if n == 0u64 then
+        return err_i("missing", concat_512(name, " digest map must not be empty"))
+    end
+    let init_m: Map<Utf8<0, 64>, Utf8<0, 512>, 64> = map_new<Utf8<0, 64>, Utf8<0, 512>, 64>()
+    let res: (Bool, Utf8<0, 32>, Utf8<0, 512>, Bool) = repeat max_iters 65 with i: UInt64 = 0u64, seen_sha: Bool = false, seen_dm: Map<Utf8<0, 64>, Utf8<0, 512>, 64> = init_m
+        let cur_i: UInt64 = i
+        let cur_sha: Bool = seen_sha
+        let cur_dm: Map<Utf8<0, 64>, Utf8<0, 512>, 64> = seen_dm
+        if cur_i >= n then
+            break (true, "ok", "", cur_sha)
+        end
+        let it: KVItem = items.get(cur_i).unwrap_or(KVItem { key: "", value: "" })
+        let vk: InteropErr = validate_clean_text("digest.alg", it.key, 64u64, false, utf8_ok)
+        if !vk.ok then
+            break (false, vk.kind, vk.message, false)
+        end
+        let rk: Result<Utf8<0, 64>, Unit> = it.key.byte_slice(0u64, it.key.byte_len())
+        let k64: Utf8<0, 64> = match rk
+            Ok(v) -> v
+            Err(_) -> ""
+        end
+        let norm_alg: Utf8<0, 64> = normalize_alg_name(k64)
+        let exp: (Int64, Bool) = expected_hex_len_for_alg(norm_alg)
+        let rv: Result<Utf8<0, 512>, Unit> = it.value.byte_slice(0u64, it.value.byte_len())
+        let v512: Utf8<0, 512> = match rv
+            Ok(v) -> v
+            Err(_) -> ""
+        end
+        if exp.1 then
+            let vh: InteropErr = validate_lower_hex(name, v512, (exp.0 as UInt64))
+            if !vh.ok then
+                let rk_kind: Utf8<0, 32> = if str_eq(norm_alg, "sha256") then "invalid" else vh.kind end
+                break (false, rk_kind, vh.message, false)
+            end
+            if cur_dm.has(norm_alg) && !str_eq(cur_dm.get(norm_alg).unwrap_or(""), v512) then
+                break (false, "invalid", concat_512("conflicting hashes for ", norm_alg), false)
+            end
+            continue(cur_i + 1u64, cur_sha || str_eq(norm_alg, "sha256"), map_put_64(cur_dm, norm_alg, v512))
+        else
+            let vv: InteropErr = validate_clean_text(name, it.value, 512u64, false, utf8_ok)
+            if !vv.ok then
+                break (false, vv.kind, vv.message, false)
+            end
+            if cur_dm.has(norm_alg) && !str_eq(cur_dm.get(norm_alg).unwrap_or(""), v512) then
+                break (false, "invalid", concat_512("conflicting hashes for ", norm_alg), false)
+            end
+            continue(cur_i + 1u64, cur_sha, map_put_64(cur_dm, norm_alg, v512))
+        end
+    end
+    if !res.0 then
+        return err_i(res.1, res.2)
+    end
+    if require_sha256 && !res.3 then
+        return err_i("missing", concat_512(name, " must include a sha256 digest"))
+    end
+    ok_i()
+end
+
+# ---------------------------------------------------------------------------
+# SBOM Bind, Sort, Properties, Env Claims
+# ---------------------------------------------------------------------------
+
+export pure fn sbom_media_type(format: Utf8<0, 64>) -> Utf8<0, 64>
+    if str_eq(format, "spdx-2.3") then
+        return "application/spdx+json"
+    end
+    if str_eq(format, "spdx-3.0") then
+        return "application/spdx+json;version=3.0"
+    end
+    if str_eq(format, "cyclonedx-1.5") || str_eq(format, "cyclonedx-1.6") then
+        return "application/vnd.cyclonedx+json"
+    end
+    "application/json"
+end
+
+export pure fn cdx_alg_name(norm_alg: Utf8<0, 64>) -> Utf8<0, 64>
+    if str_eq(norm_alg, "sha256") then
+        return "SHA-256"
+    end
+    if str_eq(norm_alg, "sha384") then
+        return "SHA-384"
+    end
+    if str_eq(norm_alg, "sha512") then
+        return "SHA-512"
+    end
+    if str_eq(norm_alg, "sha1") then
+        return "SHA-1"
+    end
+    if str_eq(norm_alg, "md5") then
+        return "MD5"
+    end
+    upper_ascii_str_64(norm_alg)
+end
+
+export pure fn spdx23_alg_name(norm_alg: Utf8<0, 64>) -> Utf8<0, 64>
+    if str_eq(norm_alg, "sha256") then
+        return "SHA256"
+    end
+    if str_eq(norm_alg, "sha384") then
+        return "SHA384"
+    end
+    if str_eq(norm_alg, "sha512") then
+        return "SHA512"
+    end
+    if str_eq(norm_alg, "sha1") then
+        return "SHA1"
+    end
+    if str_eq(norm_alg, "md5") then
+        return "MD5"
+    end
+    upper_ascii_str_64(norm_alg)
+end
+
+export pure fn is_valid_cdx_component_type(t: Utf8<0, 512>) -> Bool
+    str_eq(t, "application") || str_eq(t, "framework") || str_eq(t, "library") || str_eq(t, "container") || str_eq(t, "platform") || str_eq(t, "operating-system") || str_eq(t, "device") || str_eq(t, "device-driver") || str_eq(t, "firmware") || str_eq(t, "file") || str_eq(t, "machine-learning-model") || str_eq(t, "data") || str_eq(t, "cryptographic-asset")
+end
+
+export pure fn is_spdx30_context_url(s: Utf8<0, 256>) -> Bool
+    s.starts_with("https://spdx.org/rdf/3.0") || s.starts_with("http://spdx.org/rdf/3.0")
+end
+
+export pure fn spdx30_package_kind(t: Utf8<0, 128>) -> (Utf8<0, 32>, Bool)
+    if str_eq(t, "software_Package") || str_eq(t, "Package") || str_eq(t, "software:Package") then
+        return ("package", true)
+    end
+    if str_eq(t, "software_File") || str_eq(t, "File") || str_eq(t, "software:File") then
+        return ("file", true)
+    end
+    ("", false)
+end
+
+export pure fn validate_uuid_urn(label: Utf8<0, 128>, s: Utf8<0, 512>, utf8_ok: Bool) -> InteropErr
+    let vc: InteropErr = validate_clean_text(label, s, 64u64, false, utf8_ok)
+    if !vc.ok then
+        return vc
+    end
+    if !s.starts_with("urn:uuid:") then
+        return err_i("invalid", concat_512(label, " must start with urn:uuid:"))
+    end
+    let n: UInt64 = s.byte_len()
+    if n != 45u64 then
+        return err_i("invalid", concat_512(label, " is not a valid UUID"))
+    end
+    if s.byte_at(17u64).unwrap_or(0u8) != 45u8 || s.byte_at(22u64).unwrap_or(0u8) != 45u8 || s.byte_at(27u64).unwrap_or(0u8) != 45u8 || s.byte_at(32u64).unwrap_or(0u8) != 45u8 then
+        return err_i("invalid", concat_512(label, " is not a valid UUID"))
+    end
+    let ok_h: Bool = repeat max_iters 37 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= 36u64 then
+            break true
+        end
+        if cur_i == 8u64 || cur_i == 13u64 || cur_i == 18u64 || cur_i == 23u64 then
+            continue(cur_i + 1u64)
+        else
+            if !is_hex_b(s.byte_at(9u64 + cur_i).unwrap_or(0u8)) then
+                break false
+            end
+            continue(cur_i + 1u64)
+        end
+    end
+    if !ok_h then
+        return err_i("invalid", concat_512(label, " contains non-hex UUID character"))
+    end
+    ok_i()
+end
+
+export pure fn normalize_canon_pkg_sha(p: CanonPkg) -> CanonPkg
+    if p.sha256.byte_len() > 0u64 then
+        return p
+    end
+    let nd: UInt64 = p.digests.len()
+    let sha: Utf8<0, 128> = repeat max_iters 65 with j: UInt64 = 0u64
+        let cur_j: UInt64 = j
+        if cur_j >= nd then
+            break ""
+        end
+        let d: KVItem = p.digests.get(cur_j).unwrap_or(KVItem { key: "", value: "" })
+        if str_eq(d.key, "sha256") then
+            let rs: Result<Utf8<0, 128>, Unit> = d.value.byte_slice(0u64, d.value.byte_len())
+            let sv: Utf8<0, 128> = match rs
+                Ok(v) -> v
+                Err(_) -> ""
+            end
+            break sv
+        end
+        continue(cur_j + 1u64)
+    end
+    CanonPkg { ..p, sha256: sha }
+end
+
+export pure fn sort_canonical_packages(pkgs: Seq<CanonPkg, 0, 10000>) -> Seq<CanonPkg, 0, 10000>
+    let n: UInt64 = pkgs.len()
+    let needs_norm: Bool = repeat max_iters 10001 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break false
+        end
+        let p: CanonPkg = pkgs.get(cur_i).unwrap_or(CanonPkg { id: "", name: "", version: "", kind: "", purl: "", sha256: "", supplier: "", is_primary: false, digests: [] })
+        if p.sha256.byte_len() == 0u64 && p.digests.len() > 0u64 then
+            break true
+        end
+        continue(cur_i + 1u64)
+    end
+    if !needs_norm then
+        return pkgs.sort(cmp_pkg)
+    end
+    let init_acc: Seq<CanonPkg, 0, 10000> = []
+    let norm: Seq<CanonPkg, 0, 10000> = repeat max_iters 10001 with i: UInt64 = 0u64, acc: Seq<CanonPkg, 0, 10000> = init_acc
+        let cur_i: UInt64 = i
+        let cur_acc: Seq<CanonPkg, 0, 10000> = acc
+        if cur_i >= n then
+            break cur_acc
+        end
+        let p: CanonPkg = pkgs.get(cur_i).unwrap_or(CanonPkg { id: "", name: "", version: "", kind: "", purl: "", sha256: "", supplier: "", is_primary: false, digests: [] })
+        continue(cur_i + 1u64, append_pkg_10000(cur_acc, normalize_canon_pkg_sha(p)))
+    end
+    norm.sort(cmp_pkg)
+end
+
+export pure fn map_env_prop_key(k: Utf8<0, 512>) -> Utf8<0, 512>
+    if k.starts_with("speculum:env:") then
+        return slice_512(k, 13u64, k.byte_len())
+    end
+    if str_eq(k, "speculum:goos") then
+        return "GOOS"
+    end
+    if str_eq(k, "speculum:goarch") then
+        return "GOARCH"
+    end
+    if str_eq(k, "speculum:compiler_digest") then
+        return "compiler_digest"
+    end
+    if str_eq(k, "speculum:toolchain_digest") then
+        return "toolchain_digest"
+    end
+    if str_eq(k, "speculum:sysroot_digest") then
+        return "sysroot_digest"
+    end
+    ""
+end
+
+export pure fn extract_sbom_env_claims(props: Seq<KVItem, 0, 512>) -> Seq<KVItem, 0, 512>
+    let n: UInt64 = props.len()
+    let init_m: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = map_new<Utf8<0, 512>, Utf8<0, 4096>, 512>()
+    let init_ks: Seq<KVItem, 0, 512> = []
+    let m: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = repeat max_iters 513 with i: UInt64 = 0u64, cm: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = init_m
+        let cur_i: UInt64 = i
+        let cur_m: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = cm
+        if cur_i >= n then
+            break cur_m
+        end
+        let p: KVItem = props.get(cur_i).unwrap_or(KVItem { key: "", value: "" })
+        let mapped_key: Utf8<0, 512> = map_env_prop_key(p.key)
+        let next_m: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = if mapped_key.byte_len() > 0u64 then map_put_prop(cur_m, mapped_key, p.value) else cur_m end
+        continue(cur_i + 1u64, next_m)
+    end
+    let entries: Seq<(Utf8<0, 512>, Utf8<0, 4096>), 0, 512> = m.entries()
+    let ne: UInt64 = entries.len()
+    let unsorted: Seq<KVItem, 0, 512> = repeat max_iters 513 with i: UInt64 = 0u64, acc: Seq<KVItem, 0, 512> = init_ks
+        let cur_i: UInt64 = i
+        let cur_acc: Seq<KVItem, 0, 512> = acc
+        if cur_i >= ne then
+            break cur_acc
+        end
+        let e: (Utf8<0, 512>, Utf8<0, 4096>) = entries.get(cur_i).unwrap_or(("", ""))
+        continue(cur_i + 1u64, append_kv_512(cur_acc, KVItem { key: e.0, value: e.1 }))
+    end
+    unsorted.sort(cmp_kv)
+end
+
+pure fn check_prop_match(pmap: Map<Utf8<0, 512>, Utf8<0, 4096>, 512>, key: Utf8<0, 128>, expected: Utf8<0, 512>, required: Bool, is_sha256: Bool) -> InteropErr
+    if !pmap.has(key) then
+        if required && expected.byte_len() > 0u64 then
+            return err_i("missing", concat_512("SBOM missing required ", key))
+        end
+        return ok_i()
+    end
+    let val4k: Utf8<0, 4096> = pmap.get(key).unwrap_or("")
+    let rv: Result<Utf8<0, 512>, Unit> = val4k.byte_slice(0u64, val4k.byte_len())
+    let val: Utf8<0, 512> = match rv
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+    if is_sha256 then
+        let vh: InteropErr = validate_lower_hex(key, val, 64u64)
+        if !vh.ok then
+            return err_i("invalid", concat_512("SBOM property invalid sha256: ", key))
+        end
+    end
+    if expected.byte_len() > 0u64 && !str_eq(val, expected) then
+        if is_sha256 then
+            return err_i("digest_mismatch", concat_512("SBOM property mismatch: ", key))
+        end
+        return err_i("invalid", concat_512("SBOM property mismatch: ", key))
+    end
+    ok_i()
+end
+
+export pure fn validate_sbom_package_entry(label: Utf8<0, 128>, p: CanonPkg, utf8_ok: Bool) -> InteropErr
+    let v1: InteropErr = validate_clean_text(concat_512(label, ".name"), p.name, 512u64, false, utf8_ok)
+    if !v1.ok then
+        return v1
+    end
+    let v2: InteropErr = validate_clean_text(concat_512(label, ".version"), p.version, 512u64, true, utf8_ok)
+    if !v2.ok then
+        return v2
+    end
+    let v3: InteropErr = validate_clean_text(concat_512(label, ".purl"), p.purl, 4096u64, true, utf8_ok)
+    if !v3.ok then
+        return v3
+    end
+    if p.sha256.byte_len() > 0u64 then
+        let v4: InteropErr = validate_lower_hex(label, p.sha256, 64u64)
+        if !v4.ok then
+            return err_i("invalid", v4.message)
+        end
+    end
+    ok_i()
+end
+
+export pure fn bind_sbom_to_provenance_core(
+    schema: Utf8<0, 128>,
+    canon_sha: Utf8<0, 128>,
+    want_canon: Utf8<0, 128>,
+    pkgs: Seq<CanonPkg, 0, 10000>,
+    all_props: Seq<KVItem, 0, 512>,
+    req: BindSBOMReq,
+    utf8_ok: Bool
+) -> BindSBOMResult
+    if !str_eq(schema, "speculum/canonical-sbom/v1") then
+        return BindSBOMResult { ok: false, kind: "invalid", message: "unexpected canonical SBOM schema", primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+    let vc: InteropErr = validate_lower_hex("canonical_sha256", canon_sha, 64u64)
+    if !vc.ok then
+        return BindSBOMResult { ok: false, kind: "invalid", message: vc.message, primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+    if !str_eq(want_canon, canon_sha) then
+        return BindSBOMResult { ok: false, kind: "digest_mismatch", message: "sbom canonical_sha256 != computed", primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+    let np: UInt64 = pkgs.len()
+    if np == 0u64 then
+        return BindSBOMResult { ok: false, kind: "missing", message: "SBOM contains zero packages/components", primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+    let prim: (Bool, Utf8<0, 1025>, Utf8<0, 128>) = repeat max_iters 10001 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= np then
+            break (false, "", "")
+        end
+        let p: CanonPkg = pkgs.get(cur_i).unwrap_or(CanonPkg { id: "", name: "", version: "", kind: "", purl: "", sha256: "", supplier: "", is_primary: false, digests: [] })
+        if p.is_primary then
+            break (true, p.name, p.sha256)
+        end
+        continue(cur_i + 1u64)
+    end
+
+    let bound_res: (Bool, Utf8<0, 32>, Utf8<0, 512>, Utf8<0, 128>) = if req.expected_artifact_sha256.byte_len() > 0u64 then
+        let ve: InteropErr = validate_lower_hex("expected_artifact_sha256", req.expected_artifact_sha256, 64u64)
+        if !ve.ok then
+            (false, "invalid", ve.message, "")
+        else
+            if req.require_primary then
+                if !prim.0 then
+                    (false, "missing", "SBOM has no primary package/component to bind", "")
+                else
+                    if !str_eq(prim.2, req.expected_artifact_sha256) then
+                        (false, "digest_mismatch", "primary SBOM package sha256 != expected", "")
+                    else
+                        if req.expected_artifact_name.byte_len() > 0u64 && !str_eq(prim.1, req.expected_artifact_name) then
+                            (false, "invalid", "primary SBOM package name != expected", "")
+                        else
+                            (true, "ok", "", prim.2)
+                        end
+                    end
+                end
+            else
+                repeat max_iters 10001 with i: UInt64 = 0u64
+                    let cur_i: UInt64 = i
+                    if cur_i >= np then
+                        break (false, "digest_mismatch", "no SBOM package matches artifact sha256", "")
+                    end
+                    let p: CanonPkg = pkgs.get(cur_i).unwrap_or(CanonPkg { id: "", name: "", version: "", kind: "", purl: "", sha256: "", supplier: "", is_primary: false, digests: [] })
+                    if str_eq(p.sha256, req.expected_artifact_sha256) && (req.expected_artifact_name.byte_len() == 0u64 || str_eq(p.name, req.expected_artifact_name)) then
+                        break (true, "ok", "", p.sha256)
+                    end
+                    continue(cur_i + 1u64)
+                end
+            end
+        end
+    else
+        (true, "ok", "", if prim.0 then prim.2 else "" end)
+    end
+    if !bound_res.0 then
+        return BindSBOMResult { ok: false, kind: bound_res.1, message: bound_res.2, primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+
+    # Filter speculum: props into map + list
+    let na: UInt64 = all_props.len()
+    let init_pm: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = map_new<Utf8<0, 512>, Utf8<0, 4096>, 512>()
+    let init_pl: Seq<KVItem, 0, 512> = []
+    let sp: (Map<Utf8<0, 512>, Utf8<0, 4096>, 512>, Seq<KVItem, 0, 512>) = repeat max_iters 513 with i: UInt64 = 0u64, pm: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = init_pm, pl: Seq<KVItem, 0, 512> = init_pl
+        let cur_i: UInt64 = i
+        let cur_pm: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = pm
+        let cur_pl: Seq<KVItem, 0, 512> = pl
+        if cur_i >= na then
+            break (cur_pm, cur_pl)
+        end
+        let it: KVItem = all_props.get(cur_i).unwrap_or(KVItem { key: "", value: "" })
+        if it.key.starts_with("speculum:") then
+            continue(cur_i + 1u64, map_put_prop(cur_pm, it.key, it.value), append_kv_512(cur_pl, it))
+        else
+            continue(cur_i + 1u64, cur_pm, cur_pl)
+        end
+    end
+    let c1: InteropErr = check_prop_match(sp.0, "speculum:source_revision", req.expected_source_rev, req.require_speculum_props, false)
+    if !c1.ok then
+        return BindSBOMResult { ok: false, kind: c1.kind, message: c1.message, primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+    let c2: InteropErr = check_prop_match(sp.0, "speculum:recipe_digest", req.expected_recipe_digest, req.require_speculum_props, true)
+    if !c2.ok then
+        return BindSBOMResult { ok: false, kind: c2.kind, message: c2.message, primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+    let c3: InteropErr = check_prop_match(sp.0, "speculum:method", req.expected_method, false, false)
+    if !c3.ok then
+        return BindSBOMResult { ok: false, kind: c3.kind, message: c3.message, primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+    let c4: InteropErr = check_prop_match(sp.0, "speculum:method_policy_sha256", req.expected_method_policy_sha256, false, true)
+    if !c4.ok then
+        return BindSBOMResult { ok: false, kind: c4.kind, message: c4.message, primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+
+    let env_claims: Seq<KVItem, 0, 512> = extract_sbom_env_claims(all_props)
+    let nec: UInt64 = env_claims.len()
+    let env_map: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = repeat max_iters 513 with i: UInt64 = 0u64, em: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = init_pm
+        let cur_i: UInt64 = i
+        let cur_em: Map<Utf8<0, 512>, Utf8<0, 4096>, 512> = em
+        if cur_i >= nec then
+            break cur_em
+        end
+        let c: KVItem = env_claims.get(cur_i).unwrap_or(KVItem { key: "", value: "" })
+        continue(cur_i + 1u64, map_put_prop(cur_em, c.key, c.value))
+    end
+    let nexp: UInt64 = req.expected_env.len()
+    let env_chk: InteropErr = repeat max_iters 129 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= nexp then
+            break ok_i()
+        end
+        let want: KVItem = req.expected_env.get(cur_i).unwrap_or(KVItem { key: "", value: "" })
+        let vk: InteropErr = validate_clean_text("expected_env.key", want.key, 256u64, false, utf8_ok)
+        if !vk.ok then
+            break vk
+        end
+        if env_map.has(want.key) && !str_eq(env_map.get(want.key).unwrap_or(""), want.value) then
+            break err_i("invalid", concat_512("SBOM environment claim mismatch for ", want.key))
+        end
+        continue(cur_i + 1u64)
+    end
+    if !env_chk.ok then
+        return BindSBOMResult { ok: false, kind: env_chk.kind, message: env_chk.message, primary_name: "", bound_artifact_sha256: "", speculum_props: [], env_claims: [] }
+    end
+
+    BindSBOMResult {
+        ok: true, kind: "ok", message: "",
+        primary_name: prim.1,
+        bound_artifact_sha256: bound_res.3,
+        speculum_props: sp.1,
+        env_claims: env_claims
+    }
+end
+
+# ---------------------------------------------------------------------------
+# Per-Item SBOM Validators & Parsers (O(N) Thin-Adapter Streaming)
+# ---------------------------------------------------------------------------
+
+pure fn kv_ok(is_speculum: Bool, is_purl: Bool, key: Utf8<0, 512>, value: Utf8<0, 4096>) -> KVParseResult
+    KVParseResult { ok: true, kind: "ok", message: "", is_speculum: is_speculum, is_purl: is_purl, key: key, value: value }
+end
+
+pure fn kv_err(kind: Utf8<0, 32>, msg: Utf8<0, 512>) -> KVParseResult
+    KVParseResult { ok: false, kind: kind, message: msg, is_speculum: false, is_purl: false, key: "", value: "" }
+end
+
+pure fn cut_speculum_kv(line: Utf8<0, 4096>) -> (Bool, Utf8<0, 512>, Utf8<0, 4096>)
+    let n: UInt64 = line.byte_len()
+    let eq: Int64 = repeat max_iters 4097 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break -1i64
+        end
+        if line.byte_at(cur_i).unwrap_or(0u8) == 61u8 then
+            break (cur_i as Int64)
+        end
+        continue(cur_i + 1u64)
+    end
+    if eq < 0i64 then
+        return (false, "", "")
+    end
+    let pos: UInt64 = (eq as UInt64)
+    let rk: Result<Utf8<0, 512>, Unit> = line.byte_slice(0u64, pos)
+    let k: Utf8<0, 512> = match rk
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+    let v: Utf8<0, 4096> = line.byte_slice(pos + 1u64, n)
+    (true, k, v)
+end
+
+pure fn check_spec_kv(k: Utf8<0, 512>, v: Utf8<0, 4096>, utf8_ok: Bool) -> InteropErr
+    let vk: InteropErr = validate_clean_text("speculum_property.key", k, 256u64, false, utf8_ok)
+    if !vk.ok then
+        return vk
+    end
+    validate_clean_text("speculum_property.value", v, 4096u64, true, utf8_ok)
+end
+
+export pure fn validate_cdx_header(
+    bom_format: Utf8<0, 512>,
+    spec_version: Utf8<0, 512>,
+    serial_number: Utf8<0, 512>,
+    version: Int64,
+    utf8_ok: Bool
+) -> CDXHeaderResult
+    if !str_eq(bom_format, "CycloneDX") then
+        return CDXHeaderResult { ok: false, kind: "unsupported", message: "bomFormat must be CycloneDX", format: "" }
+    end
+    let format: Utf8<0, 32> = if str_eq(spec_version, "1.5") then "cyclonedx-1.5" else if str_eq(spec_version, "1.6") then "cyclonedx-1.6" else "" end end
+    if format.byte_len() == 0u64 then
+        return CDXHeaderResult { ok: false, kind: "unsupported", message: "CycloneDX specVersion must be 1.5 or 1.6", format: "" }
+    end
+    if serial_number.byte_len() > 0u64 then
+        let vu: InteropErr = validate_uuid_urn("cyclonedx.serialNumber", serial_number, utf8_ok)
+        if !vu.ok then
+            return CDXHeaderResult { ok: false, kind: vu.kind, message: vu.message, format: "" }
+        end
+    end
+    if version < 0i64 then
+        return CDXHeaderResult { ok: false, kind: "invalid", message: "cyclonedx.version must be >= 0", format: "" }
+    end
+    CDXHeaderResult { ok: true, kind: "ok", message: "", format: format }
+end
+
+export pure fn validate_cdx_property(k: Utf8<0, 512>, v: Utf8<0, 4096>, utf8_ok: Bool) -> InteropErr
+    let vn: InteropErr = validate_clean_text("property.name", k, 512u64, false, utf8_ok)
+    if !vn.ok then
+        return vn
+    end
+    let vv: InteropErr = validate_clean_text("property.value", v, 4096u64, true, utf8_ok)
+    if !vv.ok then
+        return vv
+    end
+    if k.starts_with("speculum:") then
+        return check_spec_kv(k, v, utf8_ok)
+    end
+    ok_i()
+end
+
+export pure fn validate_cdx_component(
+    comp_type: Utf8<0, 512>,
+    bom_ref: Utf8<0, 512>,
+    group: Utf8<0, 512>,
+    name: Utf8<0, 512>,
+    version: Utf8<0, 512>,
+    purl: Utf8<0, 4096>,
+    supplier: Utf8<0, 512>,
+    utf8_ok: Bool
+) -> CDXCompResult
+    if !is_valid_cdx_component_type(comp_type) then
+        return CDXCompResult { ok: false, kind: "invalid", message: "invalid CycloneDX component type", full_name: "" }
+    end
+    let vn: InteropErr = validate_clean_text("component.name", name, 512u64, false, utf8_ok)
+    if !vn.ok then
+        return CDXCompResult { ok: false, kind: vn.kind, message: vn.message, full_name: "" }
+    end
+    let vv: InteropErr = validate_clean_text("component.version", version, 512u64, true, utf8_ok)
+    if !vv.ok then
+        return CDXCompResult { ok: false, kind: vv.kind, message: vv.message, full_name: "" }
+    end
+    let vp: InteropErr = validate_clean_text("component.purl", purl, 4096u64, true, utf8_ok)
+    if !vp.ok then
+        return CDXCompResult { ok: false, kind: vp.kind, message: vp.message, full_name: "" }
+    end
+    let vs: InteropErr = validate_clean_text("component.supplier", supplier, 512u64, true, utf8_ok)
+    if !vs.ok then
+        return CDXCompResult { ok: false, kind: vs.kind, message: vs.message, full_name: "" }
+    end
+    if bom_ref.byte_len() > 0u64 then
+        let vr: InteropErr = validate_clean_text("component.bom-ref", bom_ref, 512u64, false, utf8_ok)
+        if !vr.ok then
+            return CDXCompResult { ok: false, kind: vr.kind, message: vr.message, full_name: "" }
+        end
+    end
+    if group.byte_len() > 0u64 then
+        let vg: InteropErr = validate_clean_text("component.group", group, 512u64, false, utf8_ok)
+        if !vg.ok then
+            return CDXCompResult { ok: false, kind: vg.kind, message: vg.message, full_name: "" }
+        end
+        return CDXCompResult { ok: true, kind: "ok", message: "", full_name: concat_1025(concat_1025(group, "/"), name) }
+    end
+    CDXCompResult { ok: true, kind: "ok", message: "", full_name: name }
+end
+
+export pure fn validate_spdx23_header(
+    spdx_version: Utf8<0, 512>,
+    data_license: Utf8<0, 512>,
+    root_id: Utf8<0, 512>,
+    name: Utf8<0, 512>,
+    doc_ns: Utf8<0, 512>,
+    created_ok: Bool,
+    creator_count: UInt64,
+    utf8_ok: Bool
+) -> InteropErr
+    if !str_eq(spdx_version, "SPDX-2.3") then
+        return err_i("unsupported", "spdxVersion must be SPDX-2.3")
+    end
+    if !str_eq(data_license, "CC0-1.0") then
+        return err_i("invalid", "SPDX 2.3 dataLicense must be CC0-1.0")
+    end
+    if !str_eq(root_id, "SPDXRef-DOCUMENT") then
+        return err_i("invalid", "SPDX 2.3 root SPDXID must be SPDXRef-DOCUMENT")
+    end
+    let vn: InteropErr = validate_clean_text("spdx.name", name, 512u64, false, utf8_ok)
+    if !vn.ok then
+        return vn
+    end
+    let vns: InteropErr = validate_clean_text("spdx.documentNamespace", doc_ns, 512u64, false, utf8_ok)
+    if !vns.ok then
+        return vns
+    end
+    if !created_ok then
+        return err_i("invalid", "spdx.creationInfo.created invalid")
+    end
+    if creator_count == 0u64 then
+        return err_i("missing", "spdx.creationInfo.creators must not be empty")
+    end
+    ok_i()
+end
+
+export pure fn validate_spdx23_pkg(
+    name: Utf8<0, 512>,
+    spdx_id: Utf8<0, 512>,
+    version: Utf8<0, 512>,
+    supplier: Utf8<0, 512>,
+    utf8_ok: Bool
+) -> InteropErr
+    let v1: InteropErr = validate_clean_text("spdx.package.name", name, 512u64, false, utf8_ok)
+    if !v1.ok then
+        return v1
+    end
+    let vid: InteropErr = validate_clean_text("spdx.package.SPDXID", spdx_id, 512u64, false, utf8_ok)
+    if !vid.ok then
+        return vid
+    end
+    if !spdx_id.starts_with("SPDXRef-") then
+        return err_i("invalid", "invalid or duplicate SPDXID")
+    end
+    let v2: InteropErr = validate_clean_text("spdx.package.versionInfo", version, 512u64, true, utf8_ok)
+    if !v2.ok then
+        return v2
+    end
+    validate_clean_text("spdx.package.supplier", supplier, 512u64, true, utf8_ok)
+end
+
+export pure fn validate_spdx23_file(file_name: Utf8<0, 512>, spdx_id: Utf8<0, 512>, utf8_ok: Bool) -> InteropErr
+    let v1: InteropErr = validate_clean_text("spdx.file.fileName", file_name, 512u64, false, utf8_ok)
+    if !v1.ok then
+        return v1
+    end
+    let vid: InteropErr = validate_clean_text("spdx.file.SPDXID", spdx_id, 512u64, false, utf8_ok)
+    if !vid.ok then
+        return vid
+    end
+    if !spdx_id.starts_with("SPDXRef-") then
+        return err_i("invalid", "invalid or duplicate SPDXID")
+    end
+    ok_i()
+end
+
+export pure fn validate_spdx23_ext_ref(rt: Utf8<0, 512>, rl: Utf8<0, 4096>, utf8_ok: Bool) -> KVParseResult
+    let vrt: InteropErr = validate_clean_text("externalRef.referenceType", rt, 512u64, false, utf8_ok)
+    if !vrt.ok then
+        return kv_err(vrt.kind, vrt.message)
+    end
+    let vrl: InteropErr = validate_clean_text("externalRef.referenceLocator", rl, 4096u64, false, utf8_ok)
+    if !vrl.ok then
+        return kv_err(vrl.kind, vrl.message)
+    end
+    if str_eq(rt, "purl") then
+        return kv_ok(false, true, rt, rl)
+    end
+    if rt.starts_with("speculum:") then
+        let cs: InteropErr = check_spec_kv(rt, rl, utf8_ok)
+        if !cs.ok then
+            return kv_err(cs.kind, cs.message)
+        end
+        return kv_ok(true, false, rt, rl)
+    end
+    kv_ok(false, false, "", "")
+end
+
+export pure fn parse_spdx23_annotation(date_present: Bool, date_ok: Bool, comment: Utf8<0, 4096>, utf8_ok: Bool) -> KVParseResult
+    if date_present && !date_ok then
+        return kv_err("invalid", "annotationDate is not valid RFC3339")
+    end
+    let vc: InteropErr = validate_clean_text("annotation.comment", comment, 4096u64, true, utf8_ok)
+    if !vc.ok then
+        return kv_err(vc.kind, vc.message)
+    end
+    if comment.starts_with("speculum:") then
+        let kv: (Bool, Utf8<0, 512>, Utf8<0, 4096>) = cut_speculum_kv(comment)
+        if !kv.0 then
+            return kv_err("invalid", "speculum annotation must have format speculum:<key>=<value>")
+        end
+        let cs: InteropErr = check_spec_kv(kv.1, kv.2, utf8_ok)
+        if !cs.ok then
+            return kv_err(cs.kind, cs.message)
+        end
+        return kv_ok(true, false, kv.1, kv.2)
+    end
+    kv_ok(false, false, "", "")
+end
+
+export pure fn validate_spdx30_pkg(
+    el_id: Utf8<0, 512>,
+    name: Utf8<0, 512>,
+    version: Utf8<0, 512>,
+    purl: Utf8<0, 4096>,
+    supplier: Utf8<0, 512>,
+    utf8_ok: Bool
+) -> InteropErr
+    if el_id.byte_len() == 0u64 then
+        return err_i("missing", "SPDX 3.0 element missing spdxId/@id")
+    end
+    let vn: InteropErr = validate_clean_text("spdx3.name", name, 512u64, false, utf8_ok)
+    if !vn.ok then
+        return vn
+    end
+    let vv: InteropErr = validate_clean_text("spdx3.version", version, 512u64, true, utf8_ok)
+    if !vv.ok then
+        return vv
+    end
+    let vp: InteropErr = validate_clean_text("spdx3.purl", purl, 4096u64, true, utf8_ok)
+    if !vp.ok then
+        return vp
+    end
+    validate_clean_text("spdx3.suppliedBy", supplier, 512u64, true, utf8_ok)
+end
+
+export pure fn parse_spdx30_ext_id(id: Utf8<0, 4096>, utf8_ok: Bool) -> KVParseResult
+    let vc: InteropErr = validate_clean_text("externalIdentifier.identifier", id, 4096u64, true, utf8_ok)
+    if !vc.ok then
+        return kv_err(vc.kind, vc.message)
+    end
+    if id.starts_with("speculum:") then
+        let kv: (Bool, Utf8<0, 512>, Utf8<0, 4096>) = cut_speculum_kv(id)
+        if !kv.0 then
+            return kv_err("invalid", "speculum externalIdentifier must have format speculum:<key>=<value>")
+        end
+        let cs: InteropErr = check_spec_kv(kv.1, kv.2, utf8_ok)
+        if !cs.ok then
+            return kv_err(cs.kind, cs.message)
+        end
+        return kv_ok(true, false, kv.1, kv.2)
+    end
+    kv_ok(false, false, "", "")
+end
+
+export pure fn parse_spdx30_comment_line(raw_line: Utf8<0, 4096>, utf8_ok: Bool) -> KVParseResult
+    let line: Utf8<0, 4096> = raw_line.trim()
+    if line.starts_with("speculum:") then
+        let kv: (Bool, Utf8<0, 512>, Utf8<0, 4096>) = cut_speculum_kv(line)
+        if !kv.0 then
+            return kv_err("invalid", "speculum comment line must have format speculum:<key>=<value>")
+        end
+        let cs: InteropErr = check_spec_kv(kv.1, kv.2, utf8_ok)
+        if !cs.ok then
+            return kv_err(cs.kind, cs.message)
+        end
+        return kv_ok(true, false, kv.1, kv.2)
+    end
+    kv_ok(false, false, "", "")
+end
+
+# ---------------------------------------------------------------------------
+# Spec Helpers for faric test -targets eval,go
+# ---------------------------------------------------------------------------
+
+export record ProvenanceFieldsIn
+    check_artifact: Bool
+    artifact_name: Utf8<0, 512>
+    artifact_sha256: Utf8<0, 256>
+    empty_file_sha256: Utf8<0, 128>
+    artifact_size: Int64
+    source_revision: Utf8<0, 512>
+    recipe_digest: Utf8<0, 256>
+    recipe_note: Utf8<0, 2048>
+    builder_label: Utf8<0, 512>
+    signer_id: Utf8<0, 256>
+    signer_ed25519: Utf8<0, 256>
+    method: Utf8<0, 512>
+    method_policy_sha256: Utf8<0, 256>
+    operator_id: Utf8<0, 512>
+    host_id: Utf8<0, 512>
+    isolation_domain: Utf8<0, 512>
+    builder_id: Utf8<0, 512>
+    invocation_id: Utf8<0, 512>
+    build_type: Utf8<0, 512>
+    has_expires: Bool
+    expires_after_created: Bool
+    utf8_ok: Bool
+end
+
+export record ImportOptsCheckIn
+    require_artifact_size: Bool
+    has_artifact_size: Bool
+    expected_artifact_sha256: Utf8<0, 256>
+    got_artifact_sha256: Utf8<0, 256>
+    expected_source_revision: Utf8<0, 512>
+    got_source_revision: Utf8<0, 512>
+    expected_recipe_digest: Utf8<0, 256>
+    got_recipe_digest: Utf8<0, 256>
+    expected_method: Utf8<0, 512>
+    got_method: Utf8<0, 512>
+    expected_method_policy_sha256: Utf8<0, 256>
+    got_method_policy_sha256: Utf8<0, 256>
+    require_signer: Bool
+    got_signer_id: Utf8<0, 256>
+    got_signer_ed25519: Utf8<0, 256>
+    has_pinned_signer: Bool
+    pinned_id: Utf8<0, 256>
+    pinned_ed25519: Utf8<0, 256>
+end
+
+export pure fn validate_artifact_name_clean(name: Utf8<0, 512>, utf8_ok: Bool) -> InteropErr
+    let vc: InteropErr = validate_clean_text("artifact_name", name, 256u64, false, utf8_ok)
+    if !vc.ok then
+        return vc
+    end
+    if str_eq(name, ".") || str_eq(name, "..") || name.contains("/") || name.contains("\\") then
+        return err_i("invalid", concat_512("artifact_name must be a clean filename without path separators: ", name))
+    end
+    ok_i()
+end
+
+export pure fn check_artifact_size_consistency(size: Int64, sha: Utf8<0, 256>, empty_sha: Utf8<0, 128>) -> InteropErr
+    let z: Bool = size == 0i64
+    let eh: Bool = str_eq(sha, empty_sha)
+    if z != eh then
+        return err_i("digest_mismatch", "artifact_size inconsistent with sha256")
+    end
+    ok_i()
+end
+
+export pure fn validate_in_toto_stmt_header(stmt_type: Utf8<0, 512>, want_type: Utf8<0, 512>, sub_count: Int64, max_elems: Int64, pred_type: Utf8<0, 512>, pred_json_ok: Bool, utf8_ok: Bool) -> InteropErr
+    if !str_eq(stmt_type, want_type) then
+        return err_i("unsupported", concat_512("in-toto _type invalid: ", stmt_type))
+    end
+    if sub_count == 0i64 then
+        return err_i("missing", "in-toto statement requires at least one subject")
+    end
+    if sub_count > max_elems then
+        return err_i("invalid", "in-toto statement subject count exceeds max")
+    end
+    let vp: InteropErr = validate_clean_text("predicateType", pred_type, 512u64, false, utf8_ok)
+    if !vp.ok then
+        return vp
+    end
+    if !pred_json_ok then
+        return err_i("invalid", "in-toto predicate must be a non-empty JSON object")
+    end
+    ok_i()
+end
+
+export pure fn validate_resource_descriptor(label: Utf8<0, 128>, name: Utf8<0, 512>, uri: Utf8<0, 512>, dl: Utf8<0, 512>, mt: Utf8<0, 512>, has_digest: Bool, utf8_ok: Bool) -> InteropErr
+    if name.byte_len() == 0u64 && uri.byte_len() == 0u64 && !has_digest then
+        return err_i("missing", concat_512(label, " ResourceDescriptor must specify name, uri, or digest"))
+    end
+    let v1: InteropErr = validate_clean_text(concat_512(label, ".name"), name, 512u64, true, utf8_ok)
+    if !v1.ok then
+        return v1
+    end
+    let v2: InteropErr = validate_clean_text(concat_512(label, ".uri"), uri, 512u64, true, utf8_ok)
+    if !v2.ok then
+        return v2
+    end
+    let v3: InteropErr = validate_clean_text(concat_512(label, ".downloadLocation"), dl, 512u64, true, utf8_ok)
+    if !v3.ok then
+        return v3
+    end
+    validate_clean_text(concat_512(label, ".mediaType"), mt, 512u64, true, utf8_ok)
+end
+
+export pure fn validate_provenance_fields(in: ProvenanceFieldsIn) -> InteropErr
+    if in.check_artifact then
+        let va: InteropErr = validate_artifact_name_clean(in.artifact_name, in.utf8_ok)
+        if !va.ok then
+            return va
+        end
+        let vh: InteropErr = validate_lower_hex("artifact_sha256", in.artifact_sha256, 64u64)
+        if !vh.ok then
+            return vh
+        end
+        if in.artifact_size < 0i64 then
+            return err_i("invalid", "artifact_size must be >= 0")
+        end
+        let vc: InteropErr = check_artifact_size_consistency(in.artifact_size, in.artifact_sha256, in.empty_file_sha256)
+        if !vc.ok then
+            return vc
+        end
+    else
+        if in.artifact_size < 0i64 then
+            return err_i("invalid", "artifact_size must be >= 0")
+        end
+    end
+    let vs: InteropErr = validate_clean_text("source_revision", in.source_revision, 256u64, false, in.utf8_ok)
+    if !vs.ok then
+        return vs
+    end
+    let vr: InteropErr = validate_lower_hex("recipe_digest", in.recipe_digest, 64u64)
+    if !vr.ok then
+        return vr
+    end
+    let vrn: InteropErr = validate_clean_text("recipe_note", in.recipe_note, 2048u64, true, in.utf8_ok)
+    if !vrn.ok then
+        return vrn
+    end
+    let vbl: InteropErr = validate_clean_text("builder_label", in.builder_label, 256u64, true, in.utf8_ok)
+    if !vbl.ok then
+        return vbl
+    end
+    let vsi: InteropErr = validate_lower_hex("signer_id", in.signer_id, 64u64)
+    if !vsi.ok then
+        return vsi
+    end
+    let vse: InteropErr = validate_lower_hex("signer_ed25519_sha256", in.signer_ed25519, 64u64)
+    if !vse.ok then
+        return vse
+    end
+    if in.has_expires && !in.expires_after_created then
+        return err_i("invalid", "expires_at_utc must be after created_at_utc")
+    end
+    let vm: InteropErr = validate_clean_text("method", in.method, 256u64, true, in.utf8_ok)
+    if !vm.ok then
+        return vm
+    end
+    if in.method_policy_sha256.byte_len() > 0u64 then
+        let vmp: InteropErr = validate_lower_hex("method_policy_sha256", in.method_policy_sha256, 64u64)
+        if !vmp.ok then
+            return vmp
+        end
+    end
+    let vo: InteropErr = validate_clean_text("operator_id", in.operator_id, 256u64, true, in.utf8_ok)
+    if !vo.ok then
+        return vo
+    end
+    let vho: InteropErr = validate_clean_text("host_id", in.host_id, 256u64, true, in.utf8_ok)
+    if !vho.ok then
+        return vho
+    end
+    let vi: InteropErr = validate_clean_text("isolation_domain", in.isolation_domain, 256u64, true, in.utf8_ok)
+    if !vi.ok then
+        return vi
+    end
+    let vbi: InteropErr = validate_clean_text("builder_id", in.builder_id, 512u64, true, in.utf8_ok)
+    if !vbi.ok then
+        return vbi
+    end
+    let vin: InteropErr = validate_clean_text("invocation_id", in.invocation_id, 512u64, true, in.utf8_ok)
+    if !vin.ok then
+        return vin
+    end
+    validate_clean_text("build_type", in.build_type, 512u64, true, in.utf8_ok)
+end
+
+export pure fn validate_import_options(in: ImportOptsCheckIn) -> InteropErr
+    if in.require_artifact_size && !in.has_artifact_size then
+        return err_i("missing", "imported statement does not carry artifact size")
+    end
+    if in.expected_artifact_sha256.byte_len() > 0u64 then
+        let ve: InteropErr = validate_lower_hex("expected_artifact_sha256", in.expected_artifact_sha256, 64u64)
+        if !ve.ok then
+            return err_i("invalid", ve.message)
+        end
+        if !str_eq(in.got_artifact_sha256, in.expected_artifact_sha256) then
+            return err_i("digest_mismatch", concat_512("statement artifact sha256 != expected ", in.expected_artifact_sha256))
+        end
+    end
+    if in.expected_source_revision.byte_len() > 0u64 && !str_eq(in.got_source_revision, in.expected_source_revision) then
+        return err_i("invalid", concat_512("statement source_revision != expected ", in.expected_source_revision))
+    end
+    if in.expected_recipe_digest.byte_len() > 0u64 then
+        let vr: InteropErr = validate_lower_hex("expected_recipe_digest", in.expected_recipe_digest, 64u64)
+        if !vr.ok then
+            return err_i("invalid", vr.message)
+        end
+        if !str_eq(in.got_recipe_digest, in.expected_recipe_digest) then
+            return err_i("digest_mismatch", concat_512("statement recipe_digest != expected ", in.expected_recipe_digest))
+        end
+    end
+    if in.expected_method.byte_len() > 0u64 && !str_eq(in.got_method, in.expected_method) then
+        return err_i("invalid", concat_512("statement method != expected ", in.expected_method))
+    end
+    if in.expected_method_policy_sha256.byte_len() > 0u64 then
+        let vp: InteropErr = validate_lower_hex("expected_method_policy_sha256", in.expected_method_policy_sha256, 64u64)
+        if !vp.ok then
+            return err_i("invalid", vp.message)
+        end
+        if !str_eq(in.got_method_policy_sha256, in.expected_method_policy_sha256) then
+            return err_i("digest_mismatch", concat_512("statement method_policy_sha256 != expected ", in.expected_method_policy_sha256))
+        end
+    end
+    if (in.require_signer || in.has_pinned_signer) && (in.got_signer_id.byte_len() == 0u64 || in.got_signer_ed25519.byte_len() == 0u64) then
+        return err_i("missing", "statement is missing Speculum signer identity metadata")
+    end
+    if in.has_pinned_signer then
+        if !str_eq(in.got_signer_id, in.pinned_id) then
+            return err_i("signature_invalid", "statement signer_id != pinned")
+        end
+        if !str_eq(in.got_signer_ed25519, in.pinned_ed25519) then
+            return err_i("signature_invalid", "statement signer_ed25519_sha256 != pinned")
+        end
+    end
+    ok_i()
+end
+
+export pure fn spec_alg_is(raw: Utf8<0, 64>, want: Utf8<0, 64>) -> Bool
+    str_eq(normalize_alg_name(raw), want)
+end
+
+export pure fn spec_uuid_ok(s: Utf8<0, 512>) -> Bool
+    validate_uuid_urn("serial", s, true).ok
+end
+
+export pure fn spec_digest_ref_ok(s: Utf8<0, 512>) -> Bool
+    parse_digest_ref(s, true).ok
+end
+
+export pure fn spec_env_claims_len() -> Int64
+    let ps: Seq<KVItem, 0, 512> = [
+        KVItem { key: "speculum:goos", value: "linux" },
+        KVItem { key: "speculum:env:CGO_ENABLED", value: "0" },
+        KVItem { key: "other", value: "x" }
+    ]
+    (extract_sbom_env_claims(ps).len() as Int64)
+end
+
+export pure fn spec_alg_len_check(k: Int64) -> Bool
+    let exp: (Int64, Bool) = expected_hex_len_for_alg("sha256")
+    if k == 64i64 then exp.0 == k else exp.0 != k end
+end

@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WillBeebe/nexum/v3/nex"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 // AttestOptions configures creation of a signed build attestation.
@@ -36,7 +38,7 @@ func AttestFile(opts AttestOptions) (AttestationEnvelope, error) {
 	if strings.TrimSpace(opts.ArtifactPath) == "" {
 		return AttestationEnvelope{}, fmt.Errorf("%w: artifact path is required", ErrMissingData)
 	}
-	if err := validateTextField("source_revision", opts.SourceRevision, MaxSourceRevisionBytes); err != nil {
+	if err := validateSourceRevisionField(opts.SourceRevision); err != nil {
 		return AttestationEnvelope{}, err
 	}
 
@@ -49,19 +51,8 @@ func AttestFile(opts AttestOptions) (AttestationEnvelope, error) {
 	if artifactName == "" {
 		artifactName = filepath.Base(opts.ArtifactPath)
 	}
-	if err := validateArtifactName(artifactName); err != nil {
+	if err := validateAttestLabels(artifactName, opts.RecipeNote, opts.BuilderLabel, "", "", ""); err != nil {
 		return AttestationEnvelope{}, err
-	}
-
-	if opts.RecipeNote != "" {
-		if err := validateTextField("recipe_note", opts.RecipeNote, MaxRecipeNoteBytes); err != nil {
-			return AttestationEnvelope{}, err
-		}
-	}
-	if opts.BuilderLabel != "" {
-		if err := validateTextField("builder_label", opts.BuilderLabel, MaxLabelBytes); err != nil {
-			return AttestationEnvelope{}, err
-		}
 	}
 
 	digest, err := HashFile(opts.ArtifactPath)
@@ -245,63 +236,54 @@ func resolveRecipeDigest(recipeDigest, recipeFile string) (string, error) {
 	return fd.SHA256, nil
 }
 
+func mapCorePayloadErr(res corequorumfari.CoreErr, err error) error {
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	if res.Ok {
+		return nil
+	}
+	switch res.Code {
+	case "missing_data":
+		return fmt.Errorf("%w: %s", ErrMissingData, res.Message)
+	case "tampered_attestation":
+		return fmt.Errorf("%w: %s", ErrTamperedAttestation, res.Message)
+	case "signature_invalid":
+		return fmt.Errorf("%w: %s", ErrSignatureInvalid, res.Message)
+	default:
+		return fmt.Errorf("%w: %s", ErrInvalidInput, res.Message)
+	}
+}
+
+func validateSourceRevisionField(src string) error {
+	res, err := corequorumfari.TryValidateTextField("source_revision", src, uint64(MaxSourceRevisionBytes), utf8.ValidString(src))
+	return mapCorePayloadErr(res, err)
+}
+
+func validateAttestLabels(artName, note, label, opID, hostID, isoDomain string) error {
+	res, err := corequorumfari.TryValidateAttestLabels(corequorumfari.AttestLabelsIn{
+		ArtifactName: artName, ArtifactNameUtf8: utf8.ValidString(artName),
+		RecipeNote: note, RecipeNoteUtf8: utf8.ValidString(note),
+		BuilderLabel: label, BuilderLabelUtf8: utf8.ValidString(label),
+		OperatorId: opID, OperatorIdUtf8: utf8.ValidString(opID),
+		HostId: hostID, HostIdUtf8: utf8.ValidString(hostID),
+		IsolationDomain: isoDomain, IsolationDomainUtf8: utf8.ValidString(isoDomain),
+	})
+	return mapCorePayloadErr(res, err)
+}
+
 func validateArtifactName(name string) error {
-	if err := validateTextField("artifact_name", name, MaxLabelBytes); err != nil {
-		return err
-	}
-	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return fmt.Errorf("%w: artifact_name must be a clean filename without path separators", ErrInvalidInput)
-	}
-	return nil
+	res, err := corequorumfari.TryValidateArtifactNameClean(name, utf8.ValidString(name))
+	return mapCorePayloadErr(res, err)
 }
 
 func validateAttestationPayload(a Attestation, pinnedKey nex.Public, streamID, proofCreatedAt string) error {
-	if a.Schema == "" {
-		return fmt.Errorf("%w: payload schema is missing", ErrMissingData)
-	}
-	if a.Schema != AttestationSchema {
-		return fmt.Errorf("%w: unexpected payload schema %q", ErrTamperedAttestation, a.Schema)
-	}
-	if err := validateArtifactName(a.ArtifactName); err != nil {
-		return err
-	}
-	if err := ValidateSHA256(a.ArtifactSHA256); err != nil {
-		return fmt.Errorf("artifact_sha256: %w", err)
-	}
-	if a.ArtifactSize < 0 {
-		return fmt.Errorf("%w: artifact_size must be >= 0", ErrInvalidInput)
-	}
-	if (a.ArtifactSize == 0) != (a.ArtifactSHA256 == emptyFileSHA256) {
-		return fmt.Errorf("%w: artifact_size %d is inconsistent with artifact_sha256", ErrTamperedAttestation, a.ArtifactSize)
-	}
-	if err := validateTextField("source_revision", a.SourceRevision, MaxSourceRevisionBytes); err != nil {
-		return err
-	}
-	if err := ValidateSHA256(a.RecipeDigest); err != nil {
-		return fmt.Errorf("recipe_digest: %w", err)
-	}
-	if a.RecipeNote != "" {
-		if err := validateTextField("recipe_note", a.RecipeNote, MaxRecipeNoteBytes); err != nil {
-			return err
-		}
-	}
-	if a.BuilderLabel != "" {
-		if err := validateTextField("builder_label", a.BuilderLabel, MaxLabelBytes); err != nil {
-			return err
-		}
-	}
-	if a.SignerID != pinnedKey.ID() {
-		return fmt.Errorf("%w: payload signer_id does not match pinned key ID", ErrSignatureInvalid)
-	}
-	if a.SignerEd25519Hash != Ed25519Fingerprint(pinnedKey.Signing) {
-		return fmt.Errorf("%w: payload signer_ed25519_sha256 does not match pinned Ed25519 key", ErrSignatureInvalid)
-	}
-	if a.CreatedAtUTC != proofCreatedAt {
-		return fmt.Errorf("%w: payload created_at_utc does not match signed packet timestamp", ErrTamperedAttestation)
-	}
-	wantStreamID := StreamIDPrefix + a.ArtifactSHA256[:16]
-	if streamID != wantStreamID {
-		return fmt.Errorf("%w: signed packet stream_id does not match artifact_sha256 prefix", ErrTamperedAttestation)
-	}
-	return nil
+	return mapCorePayloadErr(corequorumfari.TryValidateAttestationPayloadCore(corequorumfari.AttestationCheckIn{
+		Schema: a.Schema, ExpectedSchema: AttestationSchema, ArtifactName: a.ArtifactName, ArtifactNameUtf8: utf8.ValidString(a.ArtifactName),
+		ArtifactSha256: a.ArtifactSHA256, EmptyFileSha256: emptyFileSHA256, ArtifactSize: a.ArtifactSize,
+		SourceRevision: a.SourceRevision, SourceRevUtf8: utf8.ValidString(a.SourceRevision), RecipeDigest: a.RecipeDigest,
+		RecipeNote: a.RecipeNote, RecipeNoteUtf8: utf8.ValidString(a.RecipeNote), BuilderLabel: a.BuilderLabel, BuilderLabelUtf8: utf8.ValidString(a.BuilderLabel),
+		SignerId: a.SignerID, PinnedId: pinnedKey.ID(), SignerEd25519: a.SignerEd25519Hash, PinnedEd25519: Ed25519Fingerprint(pinnedKey.Signing),
+		CreatedAtUtc: a.CreatedAtUTC, ProofCreatedAt: proofCreatedAt, StreamId: streamID, StreamPrefix: StreamIDPrefix,
+	}))
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/WillBeebe/speculum"
 	"github.com/WillBeebe/speculum/farifile"
+	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 
 const saltedRedactionDomain = "speculum/redaction-commit/v1\x00"
@@ -99,14 +100,7 @@ func Disclose(parentBytes []byte, opts DiscloseOptions) ([]byte, DiscloseResult,
 
 	reason := strings.TrimSpace(opts.Reason)
 	if reason == "" {
-		switch opts.Mode {
-		case DisclosePublicMetadata:
-			reason = "redacted for public metadata disclosure"
-		case DiscloseEncryptedRecipients:
-			reason = "encrypted for designated recipients"
-		case DiscloseSlotAllowlist:
-			reason = "redacted outside slot allowlist"
-		}
+		reason, _ = corequorumfari.TryDefaultDisclosureReason(string(opts.Mode))
 	}
 
 	allowSet := make(map[string]struct{}, len(opts.AllowPaths))
@@ -194,29 +188,13 @@ func Disclose(parentBytes []byte, opts DiscloseOptions) ([]byte, DiscloseResult,
 			continue
 		}
 
-		shouldEncrypt := false
-		shouldRedact := false
-		switch opts.Mode {
-		case DisclosePublicMetadata:
-			if strings.HasPrefix(e.Path, "artifacts/") {
-				shouldRedact = true
-			}
-		case DiscloseEncryptedRecipients:
-			if len(encryptSet) > 0 {
-				shouldEncrypt = inSet(encryptSet, e.Path)
-			} else if strings.HasPrefix(e.Path, "artifacts/") {
-				shouldEncrypt = true
-			}
-		case DiscloseSlotAllowlist:
-			if len(encryptSet) > 0 && inSet(encryptSet, e.Path) {
-				shouldEncrypt = true
-			} else if !inSet(allowSet, e.Path) {
-				shouldRedact = true
-			}
+		action, err := corequorumfari.TryDecideDisclosureAction(string(opts.Mode), strings.HasPrefix(e.Path, "artifacts/"), len(encryptSet) > 0, inSet(encryptSet, e.Path), inSet(allowSet, e.Path))
+		if err != nil {
+			return nil, DiscloseResult{}, fmt.Errorf("%w: %v", ErrDisclosureDenied, err)
 		}
 
-		switch {
-		case shouldEncrypt:
+		switch action {
+		case "encrypt":
 			if len(opts.Recipients) == 0 {
 				return nil, DiscloseResult{}, fmt.Errorf("%w: encryption of %q requires recipient keys", ErrDisclosureDenied, e.Path)
 			}
@@ -251,7 +229,7 @@ func Disclose(parentBytes []byte, opts DiscloseOptions) ([]byte, DiscloseResult,
 				Reason:           reason,
 			})
 
-		case shouldRedact:
+		case "redact":
 			commitment := e.SHA256
 			var saltHex string
 			if opts.Salted {

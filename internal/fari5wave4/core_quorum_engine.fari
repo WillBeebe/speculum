@@ -1,0 +1,3021 @@
+fari 5
+
+export application speculum_core_quorum_engine
+
+profile
+    name "speculum_core_quorum_engine"
+    max_loop_steps 8388608
+    max_alloc_bytes 134217728
+    max_call_depth 32
+end
+
+export record CoreErr
+    ok: Bool
+    code: Utf8<0, 64>
+    message: Utf8<0, 512>
+end
+
+export record IssueItem
+    side: Utf8<0, 256>
+    code: Utf8<0, 64>
+    detail: Utf8<0, 4096>
+end
+
+export record ActiveRevItem
+    target_kind: Utf8<0, 64>
+    target_value: Utf8<0, 128>
+    effective_at_utc: Utf8<0, 128>
+    reason: Utf8<0, 2048>
+end
+
+export record LifecycleEvalIn
+    base_verdict: Utf8<0, 32>
+    artifact_sha256: Utf8<0, 128>
+    recipe_digest: Utf8<0, 128>
+    capsule_sha256: Utf8<0, 128>
+    signer_ids: Seq<Utf8<0, 128>, 0, 65>
+    ed25519_sha256s: Seq<Utf8<0, 128>, 0, 65>
+    has_created: Bool
+    created_sec: Int64
+    created_nsec: Int64
+    created_at_utc: Utf8<0, 128>
+    deadline_utc: Utf8<0, 128>
+    has_expires: Bool
+    expires_sec: Int64
+    expires_nsec: Int64
+    max_age_seconds: Int64
+    now_sec: Int64
+    now_nsec: Int64
+    active_revs: Seq<ActiveRevItem, 0, 4096>
+    stale_reason: Utf8<0, 4096>
+    expires_at_utc: Utf8<0, 128>
+    now_utc: Utf8<0, 128>
+end
+
+export record LifecycleEvalOut
+    verdict: Utf8<0, 32>
+    status: Utf8<0, 32>
+    summary: Utf8<0, 4096>
+    matched_revoked: Seq<Utf8<0, 256>, 0, 4096>
+    issues: Seq<IssueItem, 0, 512>
+end
+
+export record ComparePreIn
+    shared_path: Utf8<0, 4096>
+    path_a: Utf8<0, 4096>
+    path_b: Utf8<0, 4096>
+    require_files: Bool
+    key_a_ok: Bool
+    key_b_ok: Bool
+    same_pinned_signer: Bool
+    att_a_ok: Bool
+    att_b_ok: Bool
+    signer_id_a: Utf8<0, 128>
+    signer_id_b: Utf8<0, 128>
+    ed_a: Utf8<0, 128>
+    ed_b: Utf8<0, 128>
+    src_a: Utf8<0, 512>
+    src_b: Utf8<0, 512>
+    rec_a: Utf8<0, 128>
+    rec_b: Utf8<0, 128>
+    exp_src: Utf8<0, 512>
+    exp_rec: Utf8<0, 128>
+    pre_issues: Seq<IssueItem, 0, 64>
+end
+
+export record ComparePreOut
+    distinct_signers: Bool
+    source_match: Bool
+    recipe_match: Bool
+    issues: Seq<IssueItem, 0, 128>
+end
+
+export record ComparePostIn
+    attested_match: Bool
+    files_compared: Bool
+    has_shared: Bool
+    shared_sha: Utf8<0, 128>
+    shared_size: Int64
+    has_comp: Bool
+    comp_sha_a: Utf8<0, 128>
+    comp_size_a: Int64
+    comp_sha_b: Utf8<0, 128>
+    comp_size_b: Int64
+    comp_byte_equal: Bool
+    att_sha_a: Utf8<0, 128>
+    att_size_a: Int64
+    att_sha_b: Utf8<0, 128>
+    att_size_b: Int64
+    shared_path: Utf8<0, 4096>
+    source_rev: Utf8<0, 512>
+    recipe_digest: Utf8<0, 128>
+    has_first_diff: Bool
+    first_diff: Int64
+end
+
+export record ComparePostOut
+    verdict: Utf8<0, 32>
+    status: Utf8<0, 32>
+    summary: Utf8<0, 4096>
+    shared_match_a: Bool
+    shared_match_b: Bool
+    issues: Seq<IssueItem, 0, 64>
+end
+
+export record QuorumPinIn
+    builder_id: Utf8<0, 256>
+    role: Utf8<0, 64>
+    key_valid: Bool
+    key_id: Utf8<0, 128>
+    ed25519_hex: Utf8<0, 128>
+    operator_id: Utf8<0, 256>
+    host_id: Utf8<0, 256>
+    isolation_domain: Utf8<0, 256>
+    utf8_ok: Bool
+end
+
+export record QuorumPinEvalIn
+    builder_id: Utf8<0, 256>
+    role: Utf8<0, 64>
+    operator_id: Utf8<0, 256>
+    host_id: Utf8<0, 256>
+    key_id: Utf8<0, 128>
+    ed25519_hex: Utf8<0, 128>
+    submitted: Bool
+    verified: Bool
+    artifact_sha256: Utf8<0, 128>
+    created_sec: Int64
+    created_nsec: Int64
+    has_expires: Bool
+    expires_sec: Int64
+    expires_nsec: Int64
+end
+
+export record QuorumPhase1Out
+    decided: Bool
+    verdict: Utf8<0, 32>
+    status: Utf8<0, 32>
+    summary: Utf8<0, 4096>
+    valid_count: Int64
+    absent_unrevoked: Int64
+    revoked_flags: Seq<Bool, 0, 64>
+    expired_flags: Seq<Bool, 0, 64>
+    active_builder_ids: Seq<Utf8<0, 256>, 0, 64>
+    issues: Seq<IssueItem, 0, 512>
+end
+
+export record QuorumClusterIn
+    key: Utf8<0, 256>
+    builders: Seq<Utf8<0, 256>, 0, 64>
+end
+
+export record QuorumActiveInfo
+    builder_id: Utf8<0, 256>
+    role: Utf8<0, 64>
+    operator_id: Utf8<0, 256>
+    host_id: Utf8<0, 256>
+    artifact_sha256: Utf8<0, 128>
+end
+
+export record QuorumPhase2Out
+    verdict: Utf8<0, 32>
+    status: Utf8<0, 32>
+    summary: Utf8<0, 512>
+    agreeing_count: Int64
+    distinct_ops: Int64
+    distinct_hosts: Int64
+    agreed_artifact_sha256: Utf8<0, 128>
+    issues: Seq<IssueItem, 0, 64>
+end
+
+export record TesseraMemberIn
+    role: Utf8<0, 64>
+    key_valid: Bool
+    id: Utf8<0, 128>
+    key_id: Utf8<0, 128>
+    sign_hex: Utf8<0, 128>
+    enc_hex: Utf8<0, 128>
+    operator_id: Utf8<0, 256>
+    host_id: Utf8<0, 256>
+    isolation_domain: Utf8<0, 256>
+    utf8_ok: Bool
+end
+
+export record WitnessMemberIn
+    id: Utf8<0, 256>
+    key_id: Utf8<0, 128>
+    ed_fp: Utf8<0, 128>
+    operator_id: Utf8<0, 256>
+    host_id: Utf8<0, 256>
+    is_owner: Bool
+end
+
+export record WitnessEvalIn
+    member_id: Utf8<0, 256>
+    key_id: Utf8<0, 128>
+    ed_fp: Utf8<0, 128>
+    operator_id: Utf8<0, 256>
+    host_id: Utf8<0, 256>
+    artifact_sha256: Utf8<0, 128>
+    payload_capsule_sha: Utf8<0, 128>
+    capsule_sha: Utf8<0, 128>
+    equiv_key: Utf8<0, 128>
+    expired: Bool
+end
+
+export record WitnessRevIn
+    target_kind: Utf8<0, 64>
+    target_value: Utf8<0, 128>
+end
+
+export record WitnessRevHit
+    kind: Utf8<0, 32>
+    builder_id: Utf8<0, 256>
+    rev_idx: Int64
+end
+
+export record WitnessQuorumOut
+    verdict: Utf8<0, 32>
+    issue_code: Utf8<0, 64>
+    valid_count: Int64
+    agreeing_count: Int64
+    distinct_operators: Int64
+    distinct_hosts: Int64
+    best_key: Utf8<0, 128>
+    agreed_artifact_sha256: Utf8<0, 128>
+    need_first_diff: Bool
+    agreeing_builders: Seq<Utf8<0, 256>, 0, 64>
+    disagreeing_builders: Seq<Utf8<0, 256>, 0, 64>
+    rev_hits: Seq<WitnessRevHit, 0, 512>
+    expired_builders: Seq<Utf8<0, 256>, 0, 64>
+end
+
+# ---------------------------------------------------------------------------
+# Basic Helpers
+# ---------------------------------------------------------------------------
+
+pure fn ok_c() -> CoreErr
+    CoreErr { ok: true, code: "", message: "" }
+end
+
+pure fn err_c(code: Utf8<0, 64>, msg: Utf8<0, 512>) -> CoreErr
+    CoreErr { ok: false, code: code, message: msg }
+end
+
+pure fn concat_512(a: Utf8<0, 512>, b: Utf8<0, 512>) -> Utf8<0, 512>
+    let r: Result<Utf8<0, 512>, Unit> = a.concat(b)
+    match r
+        Ok(v) -> v
+        Err(_) -> a
+    end
+end
+
+pure fn concat_256(a: Utf8<0, 256>, b: Utf8<0, 256>) -> Utf8<0, 256>
+    let r: Result<Utf8<0, 256>, Unit> = a.concat(b)
+    match r
+        Ok(v) -> v
+        Err(_) -> a
+    end
+end
+
+pure fn concat_4096(a: Utf8<0, 4096>, b: Utf8<0, 4096>) -> Utf8<0, 4096>
+    let r: Result<Utf8<0, 4096>, Unit> = a.concat(b)
+    match r
+        Ok(v) -> v
+        Err(_) -> a
+    end
+end
+
+pure fn fmt_i64(v: Int64) -> Utf8<0, 32>
+    if v == 0i64 then
+        return "0"
+    end
+    if v < -9223372036854775807i64 then
+        return "-9223372036854775808"
+    end
+    let neg: Bool = v < 0i64
+    let abs_init: UInt64 = if neg then ((0i64 - v) as UInt64) else (v as UInt64) end
+    let digits: Utf8<0, 32> = "0123456789"
+    let s: Utf8<0, 32> = repeat max_iters 24 with cur: UInt64 = abs_init, acc: Utf8<0, 32> = ""
+        let c: UInt64 = cur
+        let a: Utf8<0, 32> = acc
+        if c == 0u64 then
+            break a
+        end
+        let d: UInt64 = c % 10u64
+        let rs: Result<Utf8<0, 32>, Unit> = digits.byte_slice(d, d + 1u64)
+        let ch: Utf8<0, 32> = match rs
+            Ok(x) -> x
+            Err(_) -> "0"
+        end
+        let rc: Result<Utf8<0, 32>, Unit> = ch.concat(a)
+        let na: Utf8<0, 32> = match rc
+            Ok(x) -> x
+            Err(_) -> a
+        end
+        continue(c / 10u64, na)
+    end
+    if neg then
+        let rn: Result<Utf8<0, 32>, Unit> = "-".concat(s)
+        match rn
+            Ok(x) -> x
+            Err(_) -> s
+        end
+    else
+        s
+    end
+end
+
+pure fn slice_128(s: Utf8<0, 128>, lo: UInt64, hi: UInt64) -> Utf8<0, 128>
+    let r: Result<Utf8<0, 128>, Unit> = s.byte_slice(lo, hi)
+    match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+end
+
+pure fn append_iss_512(xs: Seq<IssueItem, 0, 512>, v: IssueItem) -> Seq<IssueItem, 0, 512>
+    let r: Result<Seq<IssueItem, 0, 512>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_s256_4096(xs: Seq<Utf8<0, 256>, 0, 4096>, v: Utf8<0, 256>) -> Seq<Utf8<0, 256>, 0, 4096>
+    let r: Result<Seq<Utf8<0, 256>, 0, 4096>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_iss_128(xs: Seq<IssueItem, 0, 128>, v: IssueItem) -> Seq<IssueItem, 0, 128>
+    let r: Result<Seq<IssueItem, 0, 128>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_iss_64(xs: Seq<IssueItem, 0, 64>, v: IssueItem) -> Seq<IssueItem, 0, 64>
+    let r: Result<Seq<IssueItem, 0, 64>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_s256_64(xs: Seq<Utf8<0, 256>, 0, 64>, v: Utf8<0, 256>) -> Seq<Utf8<0, 256>, 0, 64>
+    let r: Result<Seq<Utf8<0, 256>, 0, 64>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_bool_64(xs: Seq<Bool, 0, 64>, v: Bool) -> Seq<Bool, 0, 64>
+    let r: Result<Seq<Bool, 0, 64>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn set_add_256(s: Set<Utf8<0, 256>, 128>, x: Utf8<0, 256>) -> Set<Utf8<0, 256>, 128>
+    let r: Result<Set<Utf8<0, 256>, 128>, Unit> = s.add(x)
+    match r
+        Ok(out) -> out
+        Err(_) -> s
+    end
+end
+
+pure fn set_add_64(s: Set<Utf8<0, 64>, 129>, x: Utf8<0, 64>) -> Set<Utf8<0, 64>, 129>
+    let r: Result<Set<Utf8<0, 64>, 129>, Unit> = s.add(x)
+    match r
+        Ok(out) -> out
+        Err(_) -> s
+    end
+end
+
+pure fn str_eq(a: Utf8<0, 512>, b: Utf8<0, 512>) -> Bool
+    let na: UInt64 = a.byte_len()
+    if na != b.byte_len() then
+        return false
+    end
+    repeat max_iters 513 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= na then
+            break true
+        end
+        if a.byte_at(cur_i).unwrap_or(0u8) != b.byte_at(cur_i).unwrap_or(0u8) then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+end
+
+pure fn seq_contains_128(xs: Seq<Utf8<0, 128>, 0, 65>, target: Utf8<0, 128>) -> Bool
+    let n: UInt64 = xs.len()
+    repeat max_iters 66 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break false
+        end
+        if str_eq(xs.get(cur_i).unwrap_or(""), target) then
+            break true
+        end
+        continue(cur_i + 1u64)
+    end
+end
+
+pure fn ts_ge(a_sec: Int64, a_nsec: Int64, b_sec: Int64, b_nsec: Int64) -> Bool
+    if a_sec != b_sec then
+        return a_sec > b_sec
+    end
+    a_nsec >= b_nsec
+end
+
+pure fn ts_gt(a_sec: Int64, a_nsec: Int64, b_sec: Int64, b_nsec: Int64) -> Bool
+    if a_sec != b_sec then
+        return a_sec > b_sec
+    end
+    a_nsec > b_nsec
+end
+
+export pure fn is_valid_sha256(s: Utf8<0, 128>) -> Bool
+    if s.byte_len() != 64u64 then
+        return false
+    end
+    repeat max_iters 65 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= 64u64 then
+            break true
+        end
+        let c: UInt8 = s.byte_at(cur_i).unwrap_or(0u8)
+        let ok: Bool = (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8)
+        if !ok then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+end
+
+export pure fn validate_text_field(name: Utf8<0, 64>, val: Utf8<0, 2048>, max_len: UInt64, utf8_ok: Bool) -> CoreErr
+    let n: UInt64 = val.byte_len()
+    if n == 0u64 then
+        return err_c("missing_data", concat_512(name, " must not be empty"))
+    end
+    if !utf8_ok then
+        return err_c("invalid_input", concat_512(name, " must be valid UTF-8"))
+    end
+    if n > max_len then
+        return err_c("invalid_input", concat_512(name, " exceeds max bytes"))
+    end
+    if val.trim().byte_len() != n then
+        return err_c("invalid_input", concat_512(name, " must not have leading/trailing whitespace"))
+    end
+    let slen: UInt64 = val.scalar_len()
+    let ctrl_ok: Bool = repeat max_iters 2049 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= slen then
+            break true
+        end
+        let r: UInt32 = val.scalar_at(cur_i).unwrap_or(0u32)
+        if r < 32u32 || (r >= 127u32 && r <= 159u32) then
+            break false
+        end
+        continue(cur_i + 1u64)
+    end
+    if !ctrl_ok then
+        return err_c("invalid_input", concat_512(name, " contains control characters"))
+    end
+    ok_c()
+end
+
+# ---------------------------------------------------------------------------
+# Section 1: Lifecycle (Verdicts, Revocations, 8-State Precedence)
+# ---------------------------------------------------------------------------
+
+export pure fn is_valid_verdict(v: Utf8<0, 32>) -> Bool
+    str_eq(v, "reproduced") || str_eq(v, "signed_mismatch") || str_eq(v, "unavailable") || str_eq(v, "inconclusive") || str_eq(v, "stale") || str_eq(v, "unverifiable") || str_eq(v, "expired") || str_eq(v, "revoked")
+end
+
+export pure fn lifecycle_status_for_verdict(v: Utf8<0, 32>) -> Utf8<0, 32>
+    if str_eq(v, "reproduced") then
+        return "ok"
+    end
+    if str_eq(v, "signed_mismatch") || str_eq(v, "unavailable") || str_eq(v, "inconclusive") || str_eq(v, "stale") then
+        return "attention"
+    end
+    "error"
+end
+
+export pure fn validate_revocation_payload(
+    schema: Utf8<0, 128>,
+    target_kind: Utf8<0, 64>,
+    target_value: Utf8<0, 128>,
+    reason: Utf8<0, 2048>,
+    reason_utf8_ok: Bool,
+    effective_ok: Bool,
+    issuer_id: Utf8<0, 128>
+) -> CoreErr
+    if !str_eq(schema, "speculum/revocation-payload/v1") then
+        return err_c("invalid_revocation", "unexpected revocation payload schema")
+    end
+    let kind_ok: Bool = str_eq(target_kind, "signer_id") || str_eq(target_kind, "ed25519_sha256") || str_eq(target_kind, "artifact_sha256") || str_eq(target_kind, "recipe_digest") || str_eq(target_kind, "capsule_sha256")
+    if !kind_ok then
+        return err_c("invalid_revocation", "unsupported revocation target_kind")
+    end
+    if !is_valid_sha256(target_value) then
+        return err_c("invalid_revocation", "target_value must be 64 lowercase hex characters")
+    end
+    let vr: CoreErr = validate_text_field("reason", reason, 2048u64, reason_utf8_ok)
+    if !vr.ok then
+        return err_c("invalid_revocation", vr.message)
+    end
+    if !effective_ok then
+        return err_c("invalid_revocation", "effective_at_utc invalid")
+    end
+    if !is_valid_sha256(issuer_id) then
+        return err_c("invalid_revocation", "issuer_id must be 64 lowercase hex characters")
+    end
+    ok_c()
+end
+
+pure fn rev_matches_lifecycle(rev: ActiveRevItem, inp: LifecycleEvalIn) -> Bool
+    if str_eq(rev.target_kind, "artifact_sha256") then
+        return inp.artifact_sha256.byte_len() > 0u64 && str_eq(rev.target_value, inp.artifact_sha256)
+    end
+    if str_eq(rev.target_kind, "recipe_digest") then
+        return inp.recipe_digest.byte_len() > 0u64 && str_eq(rev.target_value, inp.recipe_digest)
+    end
+    if str_eq(rev.target_kind, "capsule_sha256") then
+        return inp.capsule_sha256.byte_len() > 0u64 && str_eq(rev.target_value, inp.capsule_sha256)
+    end
+    if str_eq(rev.target_kind, "signer_id") then
+        return seq_contains_128(inp.signer_ids, rev.target_value)
+    end
+    if str_eq(rev.target_kind, "ed25519_sha256") then
+        return seq_contains_128(inp.ed25519_sha256s, rev.target_value)
+    end
+    false
+end
+
+export pure fn evaluate_lifecycle_core(inp: LifecycleEvalIn) -> LifecycleEvalOut
+    if !is_valid_verdict(inp.base_verdict) then
+        let iss: IssueItem = IssueItem { side: "", code: "invalid_input", detail: concat_512("unsupported base verdict ", inp.base_verdict) }
+        return LifecycleEvalOut { verdict: "unverifiable", status: "error", summary: "Unverifiable lifecycle input: unsupported base verdict.", matched_revoked: [], issues: [iss] }
+    end
+    if inp.max_age_seconds < 0i64 then
+        let iss: IssueItem = IssueItem { side: "", code: "invalid_input", detail: "max_age_seconds must be >= 0" }
+        return LifecycleEvalOut { verdict: "unverifiable", status: "error", summary: "Unverifiable lifecycle input: negative max_age_seconds.", matched_revoked: [], issues: [iss] }
+    end
+    if inp.has_created && inp.has_expires && !ts_gt(inp.expires_sec, inp.expires_nsec, inp.created_sec, inp.created_nsec) then
+        let iss: IssueItem = IssueItem { side: "", code: "invalid_input", detail: "expires_at_utc must be after created_at_utc" }
+        return LifecycleEvalOut { verdict: "unverifiable", status: "error", summary: "Unverifiable lifecycle state: expires_at_utc <= created_at_utc.", matched_revoked: [], issues: [iss] }
+    end
+    if inp.max_age_seconds > 0i64 && !inp.has_created then
+        let iss: IssueItem = IssueItem { side: "", code: "missing_data", detail: "created_at_utc is required when max_age_seconds > 0" }
+        return LifecycleEvalOut { verdict: "unverifiable", status: "error", summary: "Unverifiable lifecycle state: missing created_at_utc for max_age_seconds check.", matched_revoked: [], issues: [iss] }
+    end
+    if str_eq(inp.base_verdict, "unverifiable") then
+        return LifecycleEvalOut { verdict: "unverifiable", status: "error", summary: "Base reproduction verdict is unverifiable.", matched_revoked: [], issues: [] }
+    end
+
+    # Precedence 1: Active verified revocations
+    let nrev: UInt64 = inp.active_revs.len()
+    let init_m: Seq<Utf8<0, 256>, 0, 4096> = []
+    let init_iss: Seq<IssueItem, 0, 512> = []
+    let rev_scan: (Seq<Utf8<0, 256>, 0, 4096>, Seq<IssueItem, 0, 512>) = repeat max_iters 4097 with i: UInt64 = 0u64, ms: Seq<Utf8<0, 256>, 0, 4096> = init_m, is: Seq<IssueItem, 0, 512> = init_iss
+        let cur_i: UInt64 = i
+        let cur_ms: Seq<Utf8<0, 256>, 0, 4096> = ms
+        let cur_is: Seq<IssueItem, 0, 512> = is
+        if cur_i >= nrev then
+            break (cur_ms, cur_is)
+        end
+        let rv: ActiveRevItem = inp.active_revs.get(cur_i).unwrap_or(ActiveRevItem { target_kind: "", target_value: "", effective_at_utc: "", reason: "" })
+        if rev_matches_lifecycle(rv, inp) then
+            let tag: Utf8<0, 256> = concat_256(concat_256(rv.target_kind, ":"), rv.target_value)
+            let p1: Utf8<0, 4096> = concat_4096(concat_4096("revoked ", rv.target_kind), concat_4096(" ", rv.target_value))
+            let p2: Utf8<0, 4096> = concat_4096(concat_4096(" effective ", rv.effective_at_utc), concat_4096(": ", rv.reason))
+            let ni: IssueItem = IssueItem { side: "", code: "revoked", detail: concat_4096(p1, p2) }
+            continue(cur_i + 1u64, append_s256_4096(cur_ms, tag), append_iss_512(cur_is, ni))
+        else
+            continue(cur_i + 1u64, cur_ms, cur_is)
+        end
+    end
+    if rev_scan.0.len() > 0u64 || str_eq(inp.base_verdict, "revoked") then
+        let rsum: Utf8<0, 4096> = concat_4096(concat_4096("Revoked: ", fmt_i64(rev_scan.0.len() as Int64)), " active revocation(s) invalidated this reproduction.")
+        return LifecycleEvalOut { verdict: "revoked", status: "error", summary: rsum, matched_revoked: rev_scan.0, issues: rev_scan.1 }
+    end
+
+    # Precedence 2: Expiry
+    if inp.has_expires && ts_ge(inp.now_sec, inp.now_nsec, inp.expires_sec, inp.expires_nsec) then
+        let edet: Utf8<0, 4096> = concat_4096(concat_4096("expired at ", inp.expires_at_utc), concat_4096(concat_4096(" (evaluated at ", inp.now_utc), ")"))
+        let iss: IssueItem = IssueItem { side: "", code: "expired", detail: edet }
+        return LifecycleEvalOut { verdict: "expired", status: "error", summary: concat_4096(concat_4096("Expired: validity window ended at ", inp.expires_at_utc), "."), matched_revoked: [], issues: [iss] }
+    end
+    if inp.max_age_seconds > 0i64 && inp.has_created then
+        let dead_sec: Int64 = inp.created_sec + inp.max_age_seconds
+        if ts_ge(inp.now_sec, inp.now_nsec, dead_sec, inp.created_nsec) then
+            let mdet0: Utf8<0, 4096> = concat_4096(concat_4096("exceeded max_age_seconds=", fmt_i64(inp.max_age_seconds)), concat_4096(" (created ", inp.created_at_utc))
+            let mdet1: Utf8<0, 4096> = concat_4096(concat_4096(", deadline ", inp.deadline_utc), concat_4096(concat_4096(", evaluated ", inp.now_utc), ")"))
+            let iss: IssueItem = IssueItem { side: "", code: "expired", detail: concat_4096(mdet0, mdet1) }
+            let msum: Utf8<0, 4096> = concat_4096(concat_4096("Expired: age exceeded max_age_seconds=", fmt_i64(inp.max_age_seconds)), ".")
+            return LifecycleEvalOut { verdict: "expired", status: "error", summary: msum, matched_revoked: [], issues: [iss] }
+        end
+    end
+    if str_eq(inp.base_verdict, "expired") then
+        return LifecycleEvalOut { verdict: "expired", status: "error", summary: "Expired reproduction state.", matched_revoked: [], issues: [] }
+    end
+
+    # Precedence 3: Staleness
+    let trimmed_stale: Utf8<0, 4096> = inp.stale_reason.trim()
+    if trimmed_stale.byte_len() > 0u64 || str_eq(inp.base_verdict, "stale") then
+        if trimmed_stale.byte_len() > 0u64 then
+            let iss: IssueItem = IssueItem { side: "", code: "stale", detail: trimmed_stale }
+            return LifecycleEvalOut { verdict: "stale", status: "attention", summary: concat_4096("Stale: ", trimmed_stale), matched_revoked: [], issues: [iss] }
+        end
+        return LifecycleEvalOut { verdict: "stale", status: "attention", summary: "Stale reproduction state.", matched_revoked: [], issues: [] }
+    end
+
+    # Precedence 4: Base verdict
+    LifecycleEvalOut {
+        verdict: inp.base_verdict,
+        status: lifecycle_status_for_verdict(inp.base_verdict),
+        summary: concat_512(concat_512("Lifecycle state active (", inp.base_verdict), ")."),
+        matched_revoked: [],
+        issues: []
+    }
+end
+
+# ---------------------------------------------------------------------------
+# Section 2: Compare Preconditions, Verdict & Issue Code Dedup
+# ---------------------------------------------------------------------------
+
+export pure fn dedup_issue_codes(issues: Seq<IssueItem, 0, 512>) -> Utf8<0, 512>
+    let n: UInt64 = issues.len()
+    let init_s: Set<Utf8<0, 64>, 129> = set_new<Utf8<0, 64>, 129>()
+    let res: (Utf8<0, 512>, Set<Utf8<0, 64>, 129>) = repeat max_iters 513 with i: UInt64 = 0u64, acc: Utf8<0, 512> = "", seen: Set<Utf8<0, 64>, 129> = init_s
+        let cur_i: UInt64 = i
+        let cur_acc: Utf8<0, 512> = acc
+        let cur_seen: Set<Utf8<0, 64>, 129> = seen
+        if cur_i >= n then
+            break (cur_acc, cur_seen)
+        end
+        let c: Utf8<0, 64> = issues.get(cur_i).unwrap_or(IssueItem { side: "", code: "", detail: "" }).code
+        if cur_seen.has(c) then
+            continue(cur_i + 1u64, cur_acc, cur_seen)
+        else
+            let c512: Utf8<0, 512> = c
+            let next_acc: Utf8<0, 512> = if cur_acc.byte_len() == 0u64 then c512 else concat_512(concat_512(cur_acc, ", "), c512) end
+            continue(cur_i + 1u64, next_acc, set_add_64(cur_seen, c))
+        end
+    end
+    res.0
+end
+
+pure fn has_issue_code(issues: Seq<IssueItem, 0, 128>, code: Utf8<0, 64>) -> Bool
+    let n: UInt64 = issues.len()
+    repeat max_iters 129 with i: UInt64 = 0u64
+        let cur_i: UInt64 = i
+        if cur_i >= n then
+            break false
+        end
+        if str_eq(issues.get(cur_i).unwrap_or(IssueItem { side: "", code: "", detail: "" }).code, code) then
+            break true
+        end
+        continue(cur_i + 1u64)
+    end
+end
+
+export pure fn evaluate_compare_pre(inp: ComparePreIn) -> ComparePreOut
+    let npre: UInt64 = inp.pre_issues.len()
+    let init_iss: Seq<IssueItem, 0, 128> = []
+    let iss0: Seq<IssueItem, 0, 128> = repeat max_iters 65 with i: UInt64 = 0u64, acc: Seq<IssueItem, 0, 128> = init_iss
+        let cur_i: UInt64 = i
+        let cur_acc: Seq<IssueItem, 0, 128> = acc
+        if cur_i >= npre then
+            break cur_acc
+        end
+        let it: IssueItem = inp.pre_issues.get(cur_i).unwrap_or(IssueItem { side: "", code: "", detail: "" })
+        continue(cur_i + 1u64, append_iss_128(cur_acc, it))
+    end
+    let iss1: Seq<IssueItem, 0, 128> = if inp.shared_path.byte_len() > 0u64 && (inp.path_a.byte_len() > 0u64 || inp.path_b.byte_len() > 0u64) then
+        append_iss_128(iss0, IssueItem { side: "", code: "invalid_input", detail: "cannot combine shared artifact path with per-side artifact paths" })
+    else
+        iss0
+    end
+    let iss2: Seq<IssueItem, 0, 128> = if inp.require_files && inp.shared_path.byte_len() == 0u64 && (inp.path_a.byte_len() == 0u64 || inp.path_b.byte_len() == 0u64) then
+        append_iss_128(iss1, IssueItem { side: "", code: "missing_data", detail: "actual artifact files are required (--artifact-a and --artifact-b, or --artifact)" })
+    else
+        iss1
+    end
+    let distinct0: Bool = inp.key_a_ok && inp.key_b_ok && !inp.same_pinned_signer
+    let iss3: Seq<IssueItem, 0, 128> = if inp.key_a_ok && inp.key_b_ok && inp.same_pinned_signer then
+        append_iss_128(iss2, IssueItem { side: "", code: "same_signer", detail: "pinned keys A and B belong to the same Ed25519 signer; independent reproduction requires two distinct builders" })
+    else
+        iss2
+    end
+    let payload_same: Bool = inp.att_a_ok && inp.att_b_ok && (str_eq(inp.signer_id_a, inp.signer_id_b) || str_eq(inp.ed_a, inp.ed_b))
+    let distinct1: Bool = if payload_same then false else distinct0 end
+    let iss4: Seq<IssueItem, 0, 128> = if payload_same && !has_issue_code(iss3, "same_signer") then
+        append_iss_128(iss3, IssueItem { side: "", code: "same_signer", detail: "attestations A and B share the same signer identity" })
+    else
+        iss3
+    end
+    if !inp.att_a_ok || !inp.att_b_ok then
+        return ComparePreOut { distinct_signers: distinct1, source_match: false, recipe_match: false, issues: iss4 }
+    end
+    let src_eq: Bool = str_eq(inp.src_a, inp.src_b)
+    let iss5: Seq<IssueItem, 0, 128> = if src_eq then
+        iss4
+    else
+        append_iss_128(iss4, IssueItem { side: "", code: "source_revision_mismatch", detail: concat_512(concat_512("source_revision mismatch: A=", inp.src_a), concat_512(" vs B=", inp.src_b)) })
+    end
+    let rec_eq: Bool = str_eq(inp.rec_a, inp.rec_b)
+    let iss6: Seq<IssueItem, 0, 128> = if rec_eq then
+        iss5
+    else
+        append_iss_128(iss5, IssueItem { side: "", code: "recipe_digest_mismatch", detail: concat_512(concat_512("recipe_digest mismatch: A=", inp.rec_a), concat_512(" vs B=", inp.rec_b)) })
+    end
+    let bad_es_a: Bool = inp.exp_src.byte_len() > 0u64 && !str_eq(inp.src_a, inp.exp_src)
+    let bad_es_b: Bool = inp.exp_src.byte_len() > 0u64 && !str_eq(inp.src_b, inp.exp_src)
+    let iss7: Seq<IssueItem, 0, 128> = if bad_es_a then
+        append_iss_128(iss6, IssueItem { side: "a", code: "expected_source_mismatch", detail: "attestation A source_revision does not match expected" })
+    else
+        iss6
+    end
+    let iss8: Seq<IssueItem, 0, 128> = if bad_es_b then
+        append_iss_128(iss7, IssueItem { side: "b", code: "expected_source_mismatch", detail: "attestation B source_revision does not match expected" })
+    else
+        iss7
+    end
+    let bad_er_a: Bool = inp.exp_rec.byte_len() > 0u64 && !str_eq(inp.rec_a, inp.exp_rec)
+    let bad_er_b: Bool = inp.exp_rec.byte_len() > 0u64 && !str_eq(inp.rec_b, inp.exp_rec)
+    let iss9: Seq<IssueItem, 0, 128> = if bad_er_a then
+        append_iss_128(iss8, IssueItem { side: "a", code: "expected_recipe_mismatch", detail: "attestation A recipe_digest does not match expected" })
+    else
+        iss8
+    end
+    let iss10: Seq<IssueItem, 0, 128> = if bad_er_b then
+        append_iss_128(iss9, IssueItem { side: "b", code: "expected_recipe_mismatch", detail: "attestation B recipe_digest does not match expected" })
+    else
+        iss9
+    end
+    let final_src: Bool = src_eq && !bad_es_a && !bad_es_b
+    let final_rec: Bool = rec_eq && !bad_er_a && !bad_er_b
+    ComparePreOut { distinct_signers: distinct1, source_match: final_src, recipe_match: final_rec, issues: iss10 }
+end
+
+export pure fn evaluate_compare_post(inp: ComparePostIn) -> ComparePostOut
+    let init_iss: Seq<IssueItem, 0, 64> = []
+    let sm_a: Bool = inp.has_shared && str_eq(inp.shared_sha, inp.att_sha_a) && inp.shared_size == inp.att_size_a
+    let sm_b: Bool = inp.has_shared && str_eq(inp.shared_sha, inp.att_sha_b) && inp.shared_size == inp.att_size_b
+    let iss1: Seq<IssueItem, 0, 64> = if inp.has_shared && inp.attested_match && (!sm_a || !sm_b) then
+        let sd0: Utf8<0, 4096> = concat_4096(concat_4096("local artifact ", inp.shared_path), concat_4096(" (sha256=", inp.shared_sha))
+        let sd1: Utf8<0, 4096> = concat_4096(concat_4096(", size=", fmt_i64(inp.shared_size)), concat_4096(") does not match agreed attestations (sha256=", inp.att_sha_a))
+        let sd2: Utf8<0, 4096> = concat_4096(concat_4096(", size=", fmt_i64(inp.att_size_a)), ")")
+        append_iss_64(init_iss, IssueItem { side: "shared", code: "artifact_file_mismatch", detail: concat_4096(sd0, concat_4096(sd1, sd2)) })
+    else
+        if inp.has_shared && !inp.attested_match && !sm_a && !sm_b then
+            let sd0: Utf8<0, 4096> = concat_4096(concat_4096("local artifact ", inp.shared_path), concat_4096(" (sha256=", inp.shared_sha))
+            let sd1: Utf8<0, 4096> = concat_4096(concat_4096(", size=", fmt_i64(inp.shared_size)), concat_4096(") matches neither attestation A (", inp.att_sha_a))
+            let sd2: Utf8<0, 4096> = concat_4096(concat_4096(") nor attestation B (", inp.att_sha_b), ")")
+            append_iss_64(init_iss, IssueItem { side: "shared", code: "artifact_file_mismatch", detail: concat_4096(sd0, concat_4096(sd1, sd2)) })
+        else
+            init_iss
+        end
+    end
+    let iss2: Seq<IssueItem, 0, 64> = if inp.has_comp && (!str_eq(inp.comp_sha_a, inp.att_sha_a) || inp.comp_size_a != inp.att_size_a) then
+        append_iss_64(iss1, IssueItem { side: "a", code: "artifact_file_mismatch", detail: "local artifact A changed during comparison and no longer matches attestation A" })
+    else
+        iss1
+    end
+    let iss3: Seq<IssueItem, 0, 64> = if inp.has_comp && (!str_eq(inp.comp_sha_b, inp.att_sha_b) || inp.comp_size_b != inp.att_size_b) then
+        append_iss_64(iss2, IssueItem { side: "b", code: "artifact_file_mismatch", detail: "local artifact B changed during comparison and no longer matches attestation B" })
+    else
+        iss2
+    end
+    let iss4: Seq<IssueItem, 0, 64> = if inp.has_comp && inp.attested_match && !inp.comp_byte_equal then
+        append_iss_64(iss3, IssueItem { side: "", code: "artifact_file_mismatch", detail: "actual artifact files are not byte-equal despite matching attested digests" })
+    else
+        iss3
+    end
+    if iss4.len() > 0u64 then
+        return ComparePostOut { verdict: "unverifiable", status: "error", summary: "", shared_match_a: sm_a, shared_match_b: sm_b, issues: iss4 }
+    end
+    let sha_a_12: Utf8<0, 128> = slice_128(inp.att_sha_a, 0u64, 12u64)
+    let sha_b_12: Utf8<0, 128> = slice_128(inp.att_sha_b, 0u64, 12u64)
+    let rec_12: Utf8<0, 128> = slice_128(inp.recipe_digest, 0u64, 12u64)
+    let size_src: Utf8<0, 4096> = concat_4096(concat_4096(" (", fmt_i64(inp.att_size_a)), concat_4096(" bytes) for source ", concat_4096(inp.source_rev, ".")))
+    if inp.attested_match then
+        let sum: Utf8<0, 4096> = if inp.files_compared then
+            concat_4096(concat_4096("Independent reproduction verified with local files: two distinct pinned builders and actual files match ", sha_a_12), size_src)
+        else
+            concat_4096(concat_4096("Independent reproduction verified: two distinct pinned builders attested identical artifact ", sha_a_12), size_src)
+        end
+        return ComparePostOut { verdict: "reproduced", status: "ok", summary: sum, shared_match_a: sm_a, shared_match_b: sm_b, issues: [] }
+    end
+    let m0: Utf8<0, 4096> = concat_4096(concat_4096("Signed mismatch: two distinct pinned builders produced different artifacts (", sha_a_12), concat_4096(" vs ", sha_b_12))
+    let m1: Utf8<0, 4096> = if inp.has_first_diff then
+        concat_4096(concat_4096(m0, ", first differing byte at offset "), fmt_i64(inp.first_diff))
+    else
+        m0
+    end
+    let m2: Utf8<0, 4096> = concat_4096(concat_4096(") for identical source ", inp.source_rev), concat_4096(concat_4096(" and recipe ", rec_12), "."))
+    let msum: Utf8<0, 4096> = concat_4096(m1, m2)
+    ComparePostOut { verdict: "signed_mismatch", status: "attention", summary: msum, shared_match_a: sm_a, shared_match_b: sm_b, issues: [] }
+end
+
+# ---------------------------------------------------------------------------
+# Section 3: Quorum Policy, Extended Attestation & 2-Phase Quorum Verdict
+# ---------------------------------------------------------------------------
+
+pure fn is_valid_builder_role(r: Utf8<0, 64>) -> Bool
+    str_eq(r, "owner") || str_eq(r, "witness") || str_eq(r, "reproducer")
+end
+
+export pure fn validate_quorum_policy_issues(
+    schema: Utf8<0, 128>,
+    k: Int64,
+    n: Int64,
+    min_ops: Int64,
+    min_hosts: Int64,
+    req_distinct_keys: Bool,
+    req_op_proof: Bool,
+    builders: Seq<QuorumPinIn, 0, 64>
+) -> Seq<IssueItem, 0, 128>
+    let init_iss: Seq<IssueItem, 0, 128> = []
+    let nb: Int64 = builders.len() as Int64
+    let i1: Seq<IssueItem, 0, 128> = if !str_eq(schema, "speculum/quorum-policy/v1") then
+        append_iss_128(init_iss, IssueItem { side: "", code: "invalid_input", detail: "unexpected quorum policy schema" })
+    else
+        init_iss
+    end
+    let i2: Seq<IssueItem, 0, 128> = if n < 1i64 || nb != n then
+        append_iss_128(i1, IssueItem { side: "", code: "invalid_input", detail: "quorum policy N must be >= 1 and equal len(builders)" })
+    else
+        i1
+    end
+    let i3: Seq<IssueItem, 0, 128> = if k < 1i64 || k > n then
+        append_iss_128(i2, IssueItem { side: "", code: "invalid_input", detail: "quorum policy K must be in 1..N" })
+    else
+        i2
+    end
+    let i4: Seq<IssueItem, 0, 128> = if k >= 2i64 && !req_distinct_keys then
+        append_iss_128(i3, IssueItem { side: "", code: "invalid_input", detail: "require_distinct_keys must be true when K >= 2" })
+    else
+        i3
+    end
+    let i5: Seq<IssueItem, 0, 128> = if k >= 2i64 && min_ops < 2i64 then
+        append_iss_128(i4, IssueItem { side: "", code: "insufficient_independence", detail: "min_distinct_operators must be >= 2 when K >= 2" })
+    else
+        i4
+    end
+    let i6: Seq<IssueItem, 0, 128> = if k >= 2i64 && min_hosts < 2i64 then
+        append_iss_128(i5, IssueItem { side: "", code: "insufficient_independence", detail: "min_distinct_hosts must be >= 2 when K >= 2" })
+    else
+        i5
+    end
+    let i7: Seq<IssueItem, 0, 128> = if min_ops < 0i64 || min_ops > n then
+        append_iss_128(i6, IssueItem { side: "", code: "invalid_input", detail: "min_distinct_operators out of range 0..N" })
+    else
+        i6
+    end
+    let i8: Seq<IssueItem, 0, 128> = if min_hosts < 0i64 || min_hosts > n then
+        append_iss_128(i7, IssueItem { side: "", code: "invalid_input", detail: "min_distinct_hosts out of range 0..N" })
+    else
+        i7
+    end
+
+    let req_indep: Bool = req_op_proof || min_ops >= 2i64 || min_hosts >= 2i64
+    let nbu: UInt64 = builders.len()
+    let init_set: Set<Utf8<0, 256>, 128> = set_new<Utf8<0, 256>, 128>()
+    let scan: (Seq<IssueItem, 0, 128>, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>) = repeat max_iters 65 with idx: UInt64 = 0u64, iss: Seq<IssueItem, 0, 128> = i8, seen_ids: Set<Utf8<0, 256>, 128> = init_set, seen_kids: Set<Utf8<0, 256>, 128> = init_set, seen_eds: Set<Utf8<0, 256>, 128> = init_set, ops: Set<Utf8<0, 256>, 128> = init_set, hosts: Set<Utf8<0, 256>, 128> = init_set
+        let ci: UInt64 = idx
+        let ciss: Seq<IssueItem, 0, 128> = iss
+        let csids: Set<Utf8<0, 256>, 128> = seen_ids
+        let ckids: Set<Utf8<0, 256>, 128> = seen_kids
+        let ceds: Set<Utf8<0, 256>, 128> = seen_eds
+        let cops: Set<Utf8<0, 256>, 128> = ops
+        let chosts: Set<Utf8<0, 256>, 128> = hosts
+        if ci >= nbu then
+            break (ciss, csids, ckids, ceds, cops, chosts)
+        end
+        let b: QuorumPinIn = builders.get(ci).unwrap_or(QuorumPinIn { builder_id: "", role: "", key_valid: false, key_id: "", ed25519_hex: "", operator_id: "", host_id: "", isolation_domain: "", utf8_ok: true })
+        let vb: CoreErr = validate_text_field("builder_id", b.builder_id, 256u64, b.utf8_ok)
+        let r1: (Seq<IssueItem, 0, 128>, Set<Utf8<0, 256>, 128>) = if !vb.ok then
+            (append_iss_128(ciss, IssueItem { side: "", code: "invalid_input", detail: vb.message }), csids)
+        else
+            if csids.has(b.builder_id) then
+                (append_iss_128(ciss, IssueItem { side: b.builder_id, code: "invalid_input", detail: concat_512("duplicate builder_id ", b.builder_id) }), csids)
+            else
+                (ciss, set_add_256(csids, b.builder_id))
+            end
+        end
+        let iss_r: Seq<IssueItem, 0, 128> = if is_valid_builder_role(b.role) then
+            r1.0
+        else
+            append_iss_128(r1.0, IssueItem { side: b.builder_id, code: "invalid_input", detail: concat_512("unsupported builder role ", b.role) })
+        end
+        let r2: (Seq<IssueItem, 0, 128>, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>) = if !b.key_valid then
+            (append_iss_128(iss_r, IssueItem { side: b.builder_id, code: "invalid_key", detail: "pinned builder key invalid" }), ckids, ceds)
+        else
+            let dup_key: Bool = ckids.has(b.key_id) || ceds.has(b.ed25519_hex)
+            let ik: Seq<IssueItem, 0, 128> = if dup_key then
+                append_iss_128(iss_r, IssueItem { side: b.builder_id, code: "same_signer", detail: "builder shares signing key with another pinned builder" })
+            else
+                iss_r
+            end
+            (ik, set_add_256(ckids, b.key_id), set_add_256(ceds, b.ed25519_hex))
+        end
+        let r3: (Seq<IssueItem, 0, 128>, Set<Utf8<0, 256>, 128>) = if b.operator_id.byte_len() > 0u64 then
+            let vo: CoreErr = validate_text_field("operator_id", b.operator_id, 256u64, b.utf8_ok)
+            if !vo.ok then
+                (append_iss_128(r2.0, IssueItem { side: b.builder_id, code: "invalid_input", detail: vo.message }), cops)
+            else
+                (r2.0, set_add_256(cops, b.operator_id))
+            end
+        else
+            if req_indep then
+                (append_iss_128(r2.0, IssueItem { side: b.builder_id, code: "insufficient_independence", detail: "builder missing required operator_id" }), cops)
+            else
+                (r2.0, cops)
+            end
+        end
+        let r4: (Seq<IssueItem, 0, 128>, Set<Utf8<0, 256>, 128>) = if b.host_id.byte_len() > 0u64 then
+            let vh: CoreErr = validate_text_field("host_id", b.host_id, 256u64, b.utf8_ok)
+            if !vh.ok then
+                (append_iss_128(r3.0, IssueItem { side: b.builder_id, code: "invalid_input", detail: vh.message }), chosts)
+            else
+                (r3.0, set_add_256(chosts, b.host_id))
+            end
+        else
+            if req_indep then
+                (append_iss_128(r3.0, IssueItem { side: b.builder_id, code: "insufficient_independence", detail: "builder missing required host_id" }), chosts)
+            else
+                (r3.0, chosts)
+            end
+        end
+        let iss_iso: Seq<IssueItem, 0, 128> = if b.isolation_domain.byte_len() > 0u64 then
+            let vi: CoreErr = validate_text_field("isolation_domain", b.isolation_domain, 256u64, b.utf8_ok)
+            if !vi.ok then append_iss_128(r4.0, IssueItem { side: b.builder_id, code: "invalid_input", detail: vi.message }) else r4.0 end
+        else
+            r4.0
+        end
+        continue(ci + 1u64, iss_iso, r1.1, r2.1, r2.2, r3.1, r4.1)
+    end
+
+    let d_ops: Int64 = scan.4.len() as Int64
+    let d_hosts: Int64 = scan.5.len() as Int64
+    let out1: Seq<IssueItem, 0, 128> = if nb > 0i64 && min_ops > 0i64 && d_ops < min_ops then
+        let a1: Seq<IssueItem, 0, 128> = append_iss_128(scan.0, IssueItem { side: "", code: "same_operator", detail: "policy pool does not have enough distinct operators" })
+        append_iss_128(a1, IssueItem { side: "", code: "insufficient_independence", detail: "policy cannot satisfy min_distinct_operators (distinct keys do not imply distinct operators)" })
+    else
+        scan.0
+    end
+    if nb > 0i64 && min_hosts > 0i64 && d_hosts < min_hosts then
+        let a2: Seq<IssueItem, 0, 128> = append_iss_128(out1, IssueItem { side: "", code: "same_host", detail: "policy pool does not have enough distinct hosts" })
+        return append_iss_128(a2, IssueItem { side: "", code: "insufficient_independence", detail: "policy cannot satisfy min_distinct_hosts (distinct keys do not imply distinct hosts)" })
+    end
+    out1
+end
+
+pure fn pin_revoked_by_revs(p: QuorumPinEvalIn, revs: Seq<ActiveRevItem, 0, 4096>) -> (Bool, Utf8<0, 4096>)
+    let nr: UInt64 = revs.len()
+    repeat max_iters 4097 with i: UInt64 = 0u64
+        let ci: UInt64 = i
+        if ci >= nr then
+            break (false, "")
+        end
+        let rv: ActiveRevItem = revs.get(ci).unwrap_or(ActiveRevItem { target_kind: "", target_value: "", effective_at_utc: "", reason: "" })
+        let hit: Bool = (str_eq(rv.target_kind, "signer_id") && str_eq(rv.target_value, p.key_id)) || (str_eq(rv.target_kind, "ed25519_sha256") && str_eq(rv.target_value, p.ed25519_hex))
+        if hit then
+            break (true, concat_4096(concat_4096("builder revoked: ", p.builder_id), concat_4096(": ", rv.reason)))
+        end
+        continue(ci + 1u64)
+    end
+end
+
+export pure fn evaluate_quorum_phase1(
+    k: Int64,
+    n: Int64,
+    min_ops: Int64,
+    min_hosts: Int64,
+    max_age_seconds: Int64,
+    now_sec: Int64,
+    now_nsec: Int64,
+    policy_expired: Bool,
+    policy_expires_utc: Utf8<0, 128>,
+    stale_reason: Utf8<0, 4096>,
+    target_recipe: Utf8<0, 128>,
+    revs: Seq<ActiveRevItem, 0, 4096>,
+    pins: Seq<QuorumPinEvalIn, 0, 64>
+) -> QuorumPhase1Out
+    let np: UInt64 = pins.len()
+    let nr: UInt64 = revs.len()
+    let init_iss: Seq<IssueItem, 0, 512> = []
+    # Check recipe/artifact target revocations
+    let rev_target: (Bool, Seq<IssueItem, 0, 512>) = repeat max_iters 4097 with i: UInt64 = 0u64, hit: Bool = false, iss: Seq<IssueItem, 0, 512> = init_iss
+        let ci: UInt64 = i
+        let chit: Bool = hit
+        let ciss: Seq<IssueItem, 0, 512> = iss
+        if ci >= nr then
+            break (chit, ciss)
+        end
+        let rv: ActiveRevItem = revs.get(ci).unwrap_or(ActiveRevItem { target_kind: "", target_value: "", effective_at_utc: "", reason: "" })
+        let is_rec: Bool = str_eq(rv.target_kind, "recipe_digest") && target_recipe.byte_len() > 0u64 && str_eq(rv.target_value, target_recipe)
+        let r1: (Bool, Seq<IssueItem, 0, 512>) = if is_rec then
+            (true, append_iss_512(ciss, IssueItem { side: "", code: "revoked", detail: concat_4096("recipe_digest revoked: ", rv.reason) }))
+        else
+            (chit, ciss)
+        end
+        let r2: (Bool, Seq<IssueItem, 0, 512>) = if str_eq(rv.target_kind, "artifact_sha256") then
+            repeat max_iters 65 with j: UInt64 = 0u64, ahit: Bool = r1.0, aiss: Seq<IssueItem, 0, 512> = r1.1
+                let cj: UInt64 = j
+                let cah: Bool = ahit
+                let cai: Seq<IssueItem, 0, 512> = aiss
+                if cj >= np then
+                    break (cah, cai)
+                end
+                let p: QuorumPinEvalIn = pins.get(cj).unwrap_or(QuorumPinEvalIn { builder_id: "", role: "", operator_id: "", host_id: "", key_id: "", ed25519_hex: "", submitted: false, verified: false, artifact_sha256: "", created_sec: 0i64, created_nsec: 0i64, has_expires: false, expires_sec: 0i64, expires_nsec: 0i64 })
+                if p.verified && str_eq(p.artifact_sha256, rv.target_value) then
+                    continue(cj + 1u64, true, append_iss_512(cai, IssueItem { side: p.builder_id, code: "revoked", detail: concat_4096("artifact_sha256 revoked: ", rv.reason) }))
+                else
+                    continue(cj + 1u64, cah, cai)
+                end
+            end
+        else
+            r1
+        end
+        continue(ci + 1u64, r2.0, r2.1)
+    end
+
+    let init_bools: Seq<Bool, 0, 64> = []
+    let init_set: Set<Utf8<0, 256>, 128> = set_new<Utf8<0, 256>, 128>()
+    let p_rev: (Seq<Bool, 0, 64>, Seq<IssueItem, 0, 512>, Bool, Int64, Int64, Int64, Int64, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>) = repeat max_iters 65 with i: UInt64 = 0u64, rf: Seq<Bool, 0, 64> = init_bools, iss: Seq<IssueItem, 0, 512> = rev_target.1, own_rev: Bool = false, rev_pol: Int64 = 0i64, rev_ver: Int64 = 0i64, tot_ver: Int64 = 0i64, tot_sub: Int64 = 0i64, uops: Set<Utf8<0, 256>, 128> = init_set, uhosts: Set<Utf8<0, 256>, 128> = init_set
+        let ci: UInt64 = i
+        let crf: Seq<Bool, 0, 64> = rf
+        let ciss: Seq<IssueItem, 0, 512> = iss
+        let cor: Bool = own_rev
+        let crp: Int64 = rev_pol
+        let crv: Int64 = rev_ver
+        let ctv: Int64 = tot_ver
+        let cts: Int64 = tot_sub
+        let cuo: Set<Utf8<0, 256>, 128> = uops
+        let cuh: Set<Utf8<0, 256>, 128> = uhosts
+        if ci >= np then
+            break (crf, ciss, cor, crp, crv, ctv, cts, cuo, cuh)
+        end
+        let p: QuorumPinEvalIn = pins.get(ci).unwrap_or(QuorumPinEvalIn { builder_id: "", role: "", operator_id: "", host_id: "", key_id: "", ed25519_hex: "", submitted: false, verified: false, artifact_sha256: "", created_sec: 0i64, created_nsec: 0i64, has_expires: false, expires_sec: 0i64, expires_nsec: 0i64 })
+        let pr: (Bool, Utf8<0, 4096>) = pin_revoked_by_revs(p, revs)
+        let ntv: Int64 = if p.verified then ctv + 1i64 else ctv end
+        let nts: Int64 = if p.submitted then cts + 1i64 else cts end
+        if pr.0 then
+            let nor: Bool = cor || str_eq(p.role, "owner")
+            let nrv: Int64 = if p.verified then crv + 1i64 else crv end
+            let niss: Seq<IssueItem, 0, 512> = append_iss_512(ciss, IssueItem { side: p.builder_id, code: "revoked", detail: pr.1 })
+            continue(ci + 1u64, append_bool_64(crf, true), niss, nor, crp + 1i64, nrv, ntv, nts, cuo, cuh)
+        else
+            let nuo: Set<Utf8<0, 256>, 128> = if p.operator_id.byte_len() > 0u64 then set_add_256(cuo, p.operator_id) else cuo end
+            let nuh: Set<Utf8<0, 256>, 128> = if p.host_id.byte_len() > 0u64 then set_add_256(cuh, p.host_id) else cuh end
+            continue(ci + 1u64, append_bool_64(crf, false), ciss, cor, crp, crv, ntv, nts, nuo, nuh)
+        end
+    end
+
+    let unrev_pol: Int64 = (np as Int64) - p_rev.3
+    let valid_after_rev: Int64 = p_rev.5 - p_rev.4
+    let all_sub_rev_fail: Bool = p_rev.4 > 0i64 && valid_after_rev < k && p_rev.6 == (np as Int64)
+    let is_revoked: Bool = rev_target.0 || p_rev.2 || unrev_pol < k || (p_rev.7.len() as Int64) < min_ops || (p_rev.8.len() as Int64) < min_hosts || all_sub_rev_fail
+    if is_revoked then
+        return QuorumPhase1Out {
+            decided: true, verdict: "revoked", status: "error",
+            summary: "Revoked: active revocation invalidated target, owner, or quorum capacity.",
+            valid_count: valid_after_rev, absent_unrevoked: 0i64,
+            revoked_flags: p_rev.0, expired_flags: [], active_builder_ids: [], issues: p_rev.1
+        }
+    end
+
+    if policy_expired then
+        let iss: IssueItem = IssueItem { side: "", code: "expired", detail: concat_512("policy expired at ", policy_expires_utc) }
+        return QuorumPhase1Out {
+            decided: true, verdict: "expired", status: "error",
+            summary: concat_512("Expired: quorum policy expired at ", policy_expires_utc),
+            valid_count: 0i64, absent_unrevoked: 0i64,
+            revoked_flags: p_rev.0, expired_flags: [], active_builder_ids: [], issues: [iss]
+        }
+    end
+
+    # Check per-builder expiry & collect active builders
+    let init_act: Seq<Utf8<0, 256>, 0, 64> = []
+    let exp_scan: (Seq<Bool, 0, 64>, Seq<IssueItem, 0, 512>, Bool, Int64, Int64, Seq<Utf8<0, 256>, 0, 64>) = repeat max_iters 65 with i: UInt64 = 0u64, ef: Seq<Bool, 0, 64> = init_bools, eiss: Seq<IssueItem, 0, 512> = init_iss, own_exp: Bool = false, exp_cnt: Int64 = 0i64, abs_unrev: Int64 = 0i64, act: Seq<Utf8<0, 256>, 0, 64> = init_act
+        let ci: UInt64 = i
+        let cef: Seq<Bool, 0, 64> = ef
+        let ceiss: Seq<IssueItem, 0, 512> = eiss
+        let coe: Bool = own_exp
+        let cec: Int64 = exp_cnt
+        let cau: Int64 = abs_unrev
+        let cact: Seq<Utf8<0, 256>, 0, 64> = act
+        if ci >= np then
+            break (cef, ceiss, coe, cec, cau, cact)
+        end
+        let p: QuorumPinEvalIn = pins.get(ci).unwrap_or(QuorumPinEvalIn { builder_id: "", role: "", operator_id: "", host_id: "", key_id: "", ed25519_hex: "", submitted: false, verified: false, artifact_sha256: "", created_sec: 0i64, created_nsec: 0i64, has_expires: false, expires_sec: 0i64, expires_nsec: 0i64 })
+        let revd: Bool = p_rev.0.get(ci).unwrap_or(false)
+        let nau: Int64 = if !p.submitted && !revd then cau + 1i64 else cau end
+        if !p.verified || revd then
+            continue(ci + 1u64, append_bool_64(cef, false), ceiss, coe, cec, nau, cact)
+        else
+            let exp1: Bool = p.has_expires && ts_ge(now_sec, now_nsec, p.expires_sec, p.expires_nsec)
+            let exp2: Bool = !exp1 && max_age_seconds > 0i64 && ts_ge(now_sec, now_nsec, p.created_sec + max_age_seconds, p.created_nsec)
+            if exp1 || exp2 then
+                let det: Utf8<0, 512> = if exp1 then concat_512("builder attestation expired: ", p.builder_id) else concat_512("builder attestation exceeded max_age_seconds: ", p.builder_id) end
+                let neiss: Seq<IssueItem, 0, 512> = append_iss_512(ceiss, IssueItem { side: p.builder_id, code: "expired", detail: det })
+                let noe: Bool = coe || str_eq(p.role, "owner")
+                continue(ci + 1u64, append_bool_64(cef, true), neiss, noe, cec + 1i64, nau, cact)
+            else
+                continue(ci + 1u64, append_bool_64(cef, false), ceiss, coe, cec, nau, append_s256_64(cact, p.builder_id))
+            end
+        end
+    end
+
+    let act_cnt: Int64 = exp_scan.5.len() as Int64
+    if exp_scan.2 || (exp_scan.3 > 0i64 && act_cnt + exp_scan.4 < k) then
+        return QuorumPhase1Out {
+            decided: true, verdict: "expired", status: "error",
+            summary: "Expired: builder attestation(s) expired, preventing k-of-n quorum.",
+            valid_count: act_cnt, absent_unrevoked: exp_scan.4,
+            revoked_flags: p_rev.0, expired_flags: exp_scan.0, active_builder_ids: exp_scan.5, issues: exp_scan.1
+        }
+    end
+
+    let ts: Utf8<0, 4096> = stale_reason.trim()
+    if ts.byte_len() > 0u64 then
+        let iss: IssueItem = IssueItem { side: "", code: "stale", detail: ts }
+        return QuorumPhase1Out {
+            decided: true, verdict: "stale", status: "attention",
+            summary: concat_4096("Stale: ", ts),
+            valid_count: act_cnt, absent_unrevoked: exp_scan.4,
+            revoked_flags: p_rev.0, expired_flags: exp_scan.0, active_builder_ids: exp_scan.5, issues: [iss]
+        }
+    end
+
+    QuorumPhase1Out {
+        decided: false, verdict: "", status: "", summary: "",
+        valid_count: act_cnt, absent_unrevoked: exp_scan.4,
+        revoked_flags: p_rev.0, expired_flags: exp_scan.0, active_builder_ids: exp_scan.5, issues: []
+    }
+end
+
+pure fn cluster_indep(c_builders: Seq<Utf8<0, 256>, 0, 64>, active: Seq<QuorumActiveInfo, 0, 64>) -> (Int64, Int64, Utf8<0, 128>)
+    let ncb: UInt64 = c_builders.len()
+    let na: UInt64 = active.len()
+    let init_s: Set<Utf8<0, 256>, 128> = set_new<Utf8<0, 256>, 128>()
+    let res: (Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>, Utf8<0, 128>, Utf8<0, 128>) = repeat max_iters 65 with i: UInt64 = 0u64, ops: Set<Utf8<0, 256>, 128> = init_s, hosts: Set<Utf8<0, 256>, 128> = init_s, own_sha: Utf8<0, 128> = "", first_sha: Utf8<0, 128> = ""
+        let ci: UInt64 = i
+        let cops: Set<Utf8<0, 256>, 128> = ops
+        let chosts: Set<Utf8<0, 256>, 128> = hosts
+        let cos: Utf8<0, 128> = own_sha
+        let cfs: Utf8<0, 128> = first_sha
+        if ci >= ncb then
+            break (cops, chosts, cos, cfs)
+        end
+        let bid: Utf8<0, 256> = c_builders.get(ci).unwrap_or("")
+        let found: (Bool, QuorumActiveInfo) = repeat max_iters 65 with j: UInt64 = 0u64
+            let cj: UInt64 = j
+            if cj >= na then
+                break (false, QuorumActiveInfo { builder_id: "", role: "", operator_id: "", host_id: "", artifact_sha256: "" })
+            end
+            let a: QuorumActiveInfo = active.get(cj).unwrap_or(QuorumActiveInfo { builder_id: "", role: "", operator_id: "", host_id: "", artifact_sha256: "" })
+            if str_eq(a.builder_id, bid) then
+                break (true, a)
+            end
+            continue(cj + 1u64)
+        end
+        if found.0 then
+            let nops: Set<Utf8<0, 256>, 128> = if found.1.operator_id.byte_len() > 0u64 then set_add_256(cops, found.1.operator_id) else cops end
+            let nhosts: Set<Utf8<0, 256>, 128> = if found.1.host_id.byte_len() > 0u64 then set_add_256(chosts, found.1.host_id) else chosts end
+            let nos: Utf8<0, 128> = if cos.byte_len() == 0u64 && str_eq(found.1.role, "owner") then found.1.artifact_sha256 else cos end
+            let nfs: Utf8<0, 128> = if cfs.byte_len() == 0u64 then found.1.artifact_sha256 else cfs end
+            continue(ci + 1u64, nops, nhosts, nos, nfs)
+        else
+            continue(ci + 1u64, cops, chosts, cos, cfs)
+        end
+    end
+    let agreed: Utf8<0, 128> = if res.2.byte_len() > 0u64 then res.2 else res.3 end
+    (res.0.len() as Int64, res.1.len() as Int64, agreed)
+end
+
+export pure fn decide_quorum_from_clusters(
+    k: Int64,
+    n: Int64,
+    min_ops: Int64,
+    min_hosts: Int64,
+    method_name: Utf8<0, 64>,
+    active_count: Int64,
+    absent_unrevoked: Int64,
+    has_indeterminate: Bool,
+    indeterminate_note: Utf8<0, 512>,
+    has_conflict: Bool,
+    active: Seq<QuorumActiveInfo, 0, 64>,
+    clusters: Seq<QuorumClusterIn, 0, 256>
+) -> QuorumPhase2Out
+    let nc: UInt64 = clusters.len()
+    # Track bestPass (sz, ops, hosts, sha), bestQual (sz, ops, hosts), largestAny (sz, ops, hosts)
+    let scan: (Bool, Int64, Int64, Int64, Utf8<0, 128>, Bool, Int64, Int64, Int64, Int64, Int64, Int64) = repeat max_iters 257 with i: UInt64 = 0u64, hp: Bool = false, p_sz: Int64 = 0i64, p_ops: Int64 = 0i64, p_hosts: Int64 = 0i64, p_sha: Utf8<0, 128> = "", hq: Bool = false, q_sz: Int64 = 0i64, q_ops: Int64 = 0i64, q_hosts: Int64 = 0i64, l_sz: Int64 = 0i64, l_ops: Int64 = 0i64, l_hosts: Int64 = 0i64
+        let ci: UInt64 = i
+        let chp: Bool = hp
+        let cpsz: Int64 = p_sz
+        let cpo: Int64 = p_ops
+        let cph: Int64 = p_hosts
+        let cpsha: Utf8<0, 128> = p_sha
+        let chq: Bool = hq
+        let cqsz: Int64 = q_sz
+        let cqo: Int64 = q_ops
+        let cqh: Int64 = q_hosts
+        let clsz: Int64 = l_sz
+        let clo: Int64 = l_ops
+        let clh: Int64 = l_hosts
+        if ci >= nc then
+            break (chp, cpsz, cpo, cph, cpsha, chq, cqsz, cqo, cqh, clsz, clo, clh)
+        end
+        let c: QuorumClusterIn = clusters.get(ci).unwrap_or(QuorumClusterIn { key: "", builders: [] })
+        let sz: Int64 = c.builders.len() as Int64
+        let ind: (Int64, Int64, Utf8<0, 128>) = cluster_indep(c.builders, active)
+        let ops: Int64 = ind.0
+        let hosts: Int64 = ind.1
+        let sha: Utf8<0, 128> = ind.2
+        let upd_l: Bool = sz > clsz
+        let nlsz: Int64 = if upd_l then sz else clsz end
+        let nlo: Int64 = if upd_l then ops else clo end
+        let nlh: Int64 = if upd_l then hosts else clh end
+        let qual: Bool = sz >= k
+        let upd_q: Bool = qual && (!chq || sz > cqsz || (sz == cqsz && ops + hosts > cqo + cqh))
+        let nhq: Bool = chq || qual
+        let nqsz: Int64 = if upd_q then sz else cqsz end
+        let nqo: Int64 = if upd_q then ops else cqo end
+        let nqh: Int64 = if upd_q then hosts else cqh end
+        let ipass: Bool = qual && ops >= min_ops && hosts >= min_hosts
+        let upd_p: Bool = ipass && (!chp || sz > cpsz)
+        let nhp: Bool = chp || ipass
+        let npsz: Int64 = if upd_p then sz else cpsz end
+        let npo: Int64 = if upd_p then ops else cpo end
+        let nph: Int64 = if upd_p then hosts else cph end
+        let npsha: Utf8<0, 128> = if upd_p then sha else cpsha end
+        continue(ci + 1u64, nhp, npsz, npo, nph, npsha, nhq, nqsz, nqo, nqh, nlsz, nlo, nlh)
+    end
+
+    if scan.0 then
+        return QuorumPhase2Out {
+            verdict: "reproduced", status: "ok",
+            summary: concat_512(concat_512("Reproduced (", method_name), "): quorum agreed with independent operators and hosts."),
+            agreeing_count: scan.1, distinct_ops: scan.2, distinct_hosts: scan.3, agreed_artifact_sha256: scan.4, issues: []
+        }
+    end
+    if scan.5 then
+        let init_iss: Seq<IssueItem, 0, 64> = []
+        let i1: Seq<IssueItem, 0, 64> = if scan.7 < min_ops then
+            append_iss_64(init_iss, IssueItem { side: "", code: "same_operator", detail: "agreeing cluster lacks required distinct operators (distinct cryptographic keys do not satisfy operator independence)" })
+        else
+            init_iss
+        end
+        let i2: Seq<IssueItem, 0, 64> = if scan.8 < min_hosts then
+            append_iss_64(i1, IssueItem { side: "", code: "same_host", detail: "agreeing cluster lacks required distinct hosts (distinct cryptographic keys do not satisfy host independence)" })
+        else
+            i1
+        end
+        let i3: Seq<IssueItem, 0, 64> = append_iss_64(i2, IssueItem { side: "", code: "insufficient_independence", detail: "quorum K reached, but failed independence thresholds" })
+        return QuorumPhase2Out {
+            verdict: "unverifiable", status: "error", summary: "",
+            agreeing_count: scan.6, distinct_ops: scan.7, distinct_hosts: scan.8, agreed_artifact_sha256: "", issues: i3
+        }
+    end
+
+    let max_sz: Int64 = scan.9
+    if has_indeterminate && (active_count >= k || max_sz + absent_unrevoked < k) then
+        let det: Utf8<0, 512> = if indeterminate_note.byte_len() > 0u64 then indeterminate_note else "verification metrics fell inside indeterminate zone" end
+        let iss: Seq<IssueItem, 0, 64> = [
+            IssueItem { side: "", code: "inconclusive", detail: det },
+            IssueItem { side: "", code: "quorum_not_met", detail: "largest agreeing cluster below quorum K" }
+        ]
+        return QuorumPhase2Out {
+            verdict: "inconclusive", status: "attention",
+            summary: concat_512(concat_512("Inconclusive (", method_name), concat_512("): ", det)),
+            agreeing_count: max_sz, distinct_ops: scan.10, distinct_hosts: scan.11, agreed_artifact_sha256: "", issues: iss
+        }
+    end
+    if has_conflict && active_count >= 2i64 && max_sz + absent_unrevoked < k then
+        return QuorumPhase2Out {
+            verdict: "signed_mismatch", status: "attention",
+            summary: concat_512(concat_512("Signed mismatch (", method_name), "): valid independent builders produced conflicting non-equivalent outputs."),
+            agreeing_count: max_sz, distinct_ops: scan.10, distinct_hosts: scan.11, agreed_artifact_sha256: "", issues: []
+        }
+    end
+    if active_count >= k then
+        let iss: Seq<IssueItem, 0, 64> = [
+            IssueItem { side: "", code: "inconclusive", detail: "valid builders responded without reaching K consensus" },
+            IssueItem { side: "", code: "quorum_not_met", detail: "quorum K not yet reached" }
+        ]
+        return QuorumPhase2Out {
+            verdict: "inconclusive", status: "attention",
+            summary: concat_512(concat_512("Inconclusive (", method_name), "): valid replies split without quorum consensus."),
+            agreeing_count: max_sz, distinct_ops: scan.10, distinct_hosts: scan.11, agreed_artifact_sha256: "", issues: iss
+        }
+    end
+    let iss: Seq<IssueItem, 0, 64> = [
+        IssueItem { side: "", code: "unavailable", detail: "insufficient valid builder replies to reach quorum K" },
+        IssueItem { side: "", code: "quorum_not_met", detail: "quorum K not yet reached" }
+    ]
+    QuorumPhase2Out {
+        verdict: "unavailable", status: "attention",
+        summary: concat_512(concat_512("Unavailable (", method_name), "): awaiting additional independent builder replies."),
+        agreeing_count: max_sz, distinct_ops: scan.10, distinct_hosts: scan.11, agreed_artifact_sha256: "", issues: iss
+    }
+end
+
+# ---------------------------------------------------------------------------
+# Section 4: Tessera Quorum Validation
+# ---------------------------------------------------------------------------
+
+export pure fn validate_tessera_label(name: Utf8<0, 64>, val: Utf8<0, 512>, required: Bool, utf8_ok: Bool) -> CoreErr
+    if val.byte_len() == 0u64 then
+        if required then
+            return err_c("invalid", concat_512(name, " is required"))
+        end
+        return ok_c()
+    end
+    validate_text_field(name, val, 256u64, utf8_ok)
+end
+
+export pure fn validate_tessera_member(m: TesseraMemberIn) -> CoreErr
+    if !is_valid_builder_role(m.role) then
+        return err_c("invalid", concat_512("invalid quorum member role ", m.role))
+    end
+    if !m.key_valid then
+        return err_c("invalid_key", "member key invalid")
+    end
+    if m.id.byte_len() == 0u64 || !str_eq(m.id, m.key_id) then
+        return err_c("invalid", "member public ID does not match pinned key")
+    end
+    let v1: CoreErr = validate_tessera_label("operator_id", m.operator_id, true, m.utf8_ok)
+    if !v1.ok then
+        return v1
+    end
+    let v2: CoreErr = validate_tessera_label("host_id", m.host_id, true, m.utf8_ok)
+    if !v2.ok then
+        return v2
+    end
+    validate_tessera_label("isolation_domain", m.isolation_domain, false, m.utf8_ok)
+end
+
+export pure fn validate_tessera_quorum(
+    schema: Utf8<0, 128>,
+    k: Int64,
+    n: Int64,
+    min_ops: Int64,
+    min_hosts: Int64,
+    members: Seq<TesseraMemberIn, 0, 64>
+) -> CoreErr
+    if !str_eq(schema, "tessera/quorum/v1") then
+        return err_c("invalid", "unexpected quorum schema")
+    end
+    let total: Int64 = members.len() as Int64
+    if total < 2i64 then
+        return err_c("invalid", "quorum requires at least one witness")
+    end
+    if total > 64i64 then
+        return err_c("invalid", "quorum member count exceeds limit 64")
+    end
+    if n != total then
+        return err_c("invalid", "quorum n does not match 1+len(witnesses)")
+    end
+    if k < 2i64 || k > n then
+        return err_c("invalid", "quorum threshold k must be in [2, n]")
+    end
+    if min_ops < 2i64 || min_ops > n then
+        return err_c("invalid", "min_distinct_operators must be in [2, n]")
+    end
+    if min_hosts < 2i64 || min_hosts > n then
+        return err_c("invalid", "min_distinct_hosts must be in [2, n]")
+    end
+    let owner: TesseraMemberIn = members.get(0u64).unwrap_or(TesseraMemberIn { role: "", key_valid: false, id: "", key_id: "", sign_hex: "", enc_hex: "", operator_id: "", host_id: "", isolation_domain: "", utf8_ok: true })
+    let vo: CoreErr = validate_tessera_member(owner)
+    if !vo.ok then
+        return err_c(vo.code, concat_512("owner: ", vo.message))
+    end
+    if !str_eq(owner.role, "owner") then
+        return err_c("invalid", "owner role must be owner")
+    end
+    let nu: UInt64 = members.len()
+    let init_s: Set<Utf8<0, 256>, 128> = set_new<Utf8<0, 256>, 128>()
+    let scan: (CoreErr, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>) = repeat max_iters 65 with i: UInt64 = 0u64, seen_id: Set<Utf8<0, 256>, 128> = init_s, seen_sign: Set<Utf8<0, 256>, 128> = init_s, seen_enc: Set<Utf8<0, 256>, 128> = init_s, ops: Set<Utf8<0, 256>, 128> = init_s, hosts: Set<Utf8<0, 256>, 128> = init_s
+        let ci: UInt64 = i
+        let csid: Set<Utf8<0, 256>, 128> = seen_id
+        let css: Set<Utf8<0, 256>, 128> = seen_sign
+        let cse: Set<Utf8<0, 256>, 128> = seen_enc
+        let cops: Set<Utf8<0, 256>, 128> = ops
+        let chosts: Set<Utf8<0, 256>, 128> = hosts
+        if ci >= nu then
+            break (ok_c(), cops, chosts)
+        end
+        let m: TesseraMemberIn = members.get(ci).unwrap_or(TesseraMemberIn { role: "", key_valid: false, id: "", key_id: "", sign_hex: "", enc_hex: "", operator_id: "", host_id: "", isolation_domain: "", utf8_ok: true })
+        let w_err: CoreErr = if ci > 0u64 then
+            let vm: CoreErr = validate_tessera_member(m)
+            if !vm.ok then
+                err_c(vm.code, concat_512("witness: ", vm.message))
+            else
+                if str_eq(m.role, "witness") || str_eq(m.role, "reproducer") then
+                    ok_c()
+                else
+                    err_c("invalid", "witness role must be witness or reproducer")
+                end
+            end
+        else
+            ok_c()
+        end
+        if !w_err.ok then
+            break (w_err, cops, chosts)
+        end
+        if csid.has(m.id) then
+            break (err_c("invalid", concat_512("duplicate member id ", m.id)), cops, chosts)
+        end
+        if css.has(m.sign_hex) then
+            break (err_c("invalid", "quorum members share a signing key"), cops, chosts)
+        end
+        if cse.has(m.enc_hex) then
+            break (err_c("invalid", "quorum members share an encryption key"), cops, chosts)
+        end
+        continue(ci + 1u64, set_add_256(csid, m.id), set_add_256(css, m.sign_hex), set_add_256(cse, m.enc_hex), set_add_256(cops, m.operator_id), set_add_256(chosts, m.host_id))
+    end
+    if !scan.0.ok then
+        return scan.0
+    end
+    if (scan.1.len() as Int64) < min_ops then
+        return err_c("invalid", "quorum has fewer distinct operators than min_distinct_operators")
+    end
+    if (scan.2.len() as Int64) < min_hosts then
+        return err_c("invalid", "quorum has fewer distinct hosts than min_distinct_hosts")
+    end
+    ok_c()
+end
+
+# ---------------------------------------------------------------------------
+# Section 5: Witness Quorum Evaluation, Farifile & Capsule Pure Validators
+# ---------------------------------------------------------------------------
+
+pure fn append_revhit_512(xs: Seq<WitnessRevHit, 0, 512>, v: WitnessRevHit) -> Seq<WitnessRevHit, 0, 512>
+    let r: Result<Seq<WitnessRevHit, 0, 512>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_s128_65(xs: Seq<Utf8<0, 128>, 0, 65>, v: Utf8<0, 128>) -> Seq<Utf8<0, 128>, 0, 65>
+    let r: Result<Seq<Utf8<0, 128>, 0, 65>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_i64_64(xs: Seq<Int64, 0, 64>, v: Int64) -> Seq<Int64, 0, 64>
+    let r: Result<Seq<Int64, 0, 64>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn append_weval_64(xs: Seq<WitnessEvalIn, 0, 64>, v: WitnessEvalIn) -> Seq<WitnessEvalIn, 0, 64>
+    let r: Result<Seq<WitnessEvalIn, 0, 64>, Unit> = xs.append(v)
+    match r
+        Ok(out) -> out
+        Err(_) -> xs
+    end
+end
+
+pure fn cmp_s128(a: Utf8<0, 128>, b: Utf8<0, 128>) -> Int8
+    let na: UInt64 = a.byte_len()
+    let nb: UInt64 = b.byte_len()
+    let lim: UInt64 = if na < nb then na else nb end
+    repeat max_iters 129 with i: UInt64 = 0u64
+        let ci: UInt64 = i
+        if ci >= lim then
+            if na < nb then
+                break -1i8
+            end
+            if na > nb then
+                break 1i8
+            end
+            break 0i8
+        end
+        let ba: UInt8 = a.byte_at(ci).unwrap_or(0u8)
+        let bb: UInt8 = b.byte_at(ci).unwrap_or(0u8)
+        if ba < bb then
+            break -1i8
+        end
+        if ba > bb then
+            break 1i8
+        end
+        continue(ci + 1u64)
+    end
+end
+
+export pure fn is_valid_hex_digest(s: Utf8<0, 256>, want_len: UInt64) -> Bool
+    let n: UInt64 = s.byte_len()
+    if n == 0u64 then
+        return false
+    end
+    if want_len > 0u64 && n != want_len then
+        return false
+    end
+    repeat max_iters 257 with i: UInt64 = 0u64
+        let ci: UInt64 = i
+        if ci >= n then
+            break true
+        end
+        let c: UInt8 = s.byte_at(ci).unwrap_or(0u8)
+        if !((c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8)) then
+            break false
+        end
+        continue(ci + 1u64)
+    end
+end
+
+export pure fn is_valid_witness_method(method: Utf8<0, 64>) -> Bool
+    str_eq(method, "byte") || str_eq(method, "structural") || str_eq(method, "behavioral") || str_eq(method, "numerical") || str_eq(method, "statistical") || str_eq(method, "environment") || str_eq(method, "provenance")
+end
+
+export pure fn is_valid_farifile_content_kind(kind: Utf8<0, 64>) -> Bool
+    str_eq(kind, "fari") || str_eq(kind, "farib") || str_eq(kind, "raw") || str_eq(kind, "speculum-capsule") || str_eq(kind, "attestation")
+end
+
+export pure fn validate_retention_policy_core(
+    mode: Utf8<0, 64>,
+    has_min: Bool,
+    min_s: Int64,
+    min_ns: Int64,
+    has_max: Bool,
+    max_s: Int64,
+    max_ns: Int64,
+    created_s: Int64,
+    created_ns: Int64,
+    del_after_exp: Bool,
+    has_exp: Bool,
+    exp_s: Int64,
+    exp_ns: Int64
+) -> CoreErr
+    let mode_ok: Bool = str_eq(mode, "ephemeral") || str_eq(mode, "standard") || str_eq(mode, "archival") || str_eq(mode, "pinned")
+    if !mode_ok then
+        return err_c("retention", "unsupported retention mode")
+    end
+    if has_max && ts_gt(created_s, created_ns, max_s, max_ns) then
+        return err_c("retention", "max_retain_until_utc must be >= created_at_utc")
+    end
+    if has_min && has_max && ts_gt(min_s, min_ns, max_s, max_ns) then
+        return err_c("retention", "min_retain_until_utc must be <= max_retain_until_utc")
+    end
+    if del_after_exp && has_exp && has_min && ts_gt(min_s, min_ns, exp_s, exp_ns) then
+        return err_c("retention", "min_retain_until_utc exceeds expires_at_utc with delete_after_expiry")
+    end
+    ok_c()
+end
+
+export pure fn validate_text_1024(name: Utf8<0, 64>, val: Utf8<0, 1024>, max_len: UInt64, allow_empty: Bool, reject_edge_ws: Bool, utf8_ok: Bool) -> CoreErr
+    let n: UInt64 = val.byte_len()
+    if n == 0u64 then
+        if allow_empty then
+            return ok_c()
+        end
+        return err_c("missing", concat_512(name, " is required"))
+    end
+    if n > max_len then
+        return err_c("too_long", concat_512(name, " exceeds max bytes"))
+    end
+    if !utf8_ok then
+        return err_c("invalid_utf8", concat_512(name, " must be valid UTF-8"))
+    end
+    if reject_edge_ws then
+        let trimmed: Utf8<0, 1024> = val.trim()
+        if trimmed.byte_len() != n then
+            return err_c("edge_ws", concat_512(name, " must not have leading/trailing whitespace"))
+        end
+    end
+    let slen: UInt64 = val.scalar_len()
+    let ctrl_ok: Bool = repeat max_iters 1025 with i: UInt64 = 0u64
+        let ci: UInt64 = i
+        if ci >= slen then
+            break true
+        end
+        let r: UInt32 = val.scalar_at(ci).unwrap_or(0u32)
+        if r < 32u32 || (r >= 127u32 && r <= 159u32) then
+            break false
+        end
+        continue(ci + 1u64)
+    end
+    if !ctrl_ok then
+        return err_c("control_char", concat_512(name, " contains control character"))
+    end
+    ok_c()
+end
+
+export pure fn validate_capsule_rel_path(p: Utf8<0, 4096>, utf8_ok: Bool) -> Bool
+    let n: UInt64 = p.byte_len()
+    if !utf8_ok || n == 0u64 then
+        return false
+    end
+    let b0: UInt8 = p.byte_at(0u64).unwrap_or(0u8)
+    if b0 == 47u8 || p.byte_at(n - 1u64).unwrap_or(0u8) == 47u8 then
+        return false
+    end
+    # Check no NUL, no backslash, no empty segments, no "." or ".." segments
+    let scan: (Bool, UInt64, UInt64) = repeat max_iters 4097 with i: UInt64 = 0u64, seg_len: UInt64 = 0u64, dots: UInt64 = 0u64
+        let ci: UInt64 = i
+        let csl: UInt64 = seg_len
+        let cd: UInt64 = dots
+        if ci >= n then
+            break (true, csl, cd)
+        end
+        let b: UInt8 = p.byte_at(ci).unwrap_or(0u8)
+        if b == 0u8 || b == 92u8 then
+            break (false, csl, cd)
+        end
+        if b == 47u8 then
+            if csl == 0u64 || (csl == 1u64 && cd == 1u64) || (csl == 2u64 && cd == 2u64) then
+                break (false, csl, cd)
+            end
+            continue(ci + 1u64, 0u64, 0u64)
+        else
+            let nd: UInt64 = if b == 46u8 then cd + 1u64 else cd end
+            continue(ci + 1u64, csl + 1u64, nd)
+        end
+    end
+    if !scan.0 then
+        return false
+    end
+    if scan.1 == 0u64 || (scan.1 == 1u64 && scan.2 == 1u64) || (scan.1 == 2u64 && scan.2 == 2u64) then
+        return false
+    end
+    true
+end
+
+pure fn witness_rev_matches_key(rv: WitnessRevIn, key_id: Utf8<0, 128>, ed_fp: Utf8<0, 128>) -> Bool
+    (str_eq(rv.target_kind, "signer_id") && str_eq(rv.target_value, key_id)) || (str_eq(rv.target_kind, "ed25519_sha256") && str_eq(rv.target_value, ed_fp))
+end
+
+export pure fn evaluate_witness_quorum_core(
+    k: Int64,
+    min_ops: Int64,
+    min_hosts: Int64,
+    owner_id: Utf8<0, 256>,
+    owner_key_id: Utf8<0, 128>,
+    owner_ed_fp: Utf8<0, 128>,
+    owner_sha256: Utf8<0, 128>,
+    recipe_digest: Utf8<0, 128>,
+    req_capsule_digest: Utf8<0, 128>,
+    res_capsule_sha: Utf8<0, 128>,
+    is_method_byte: Bool,
+    req_expired: Bool,
+    has_stale_reason: Bool,
+    indeterminate_margin: Bool,
+    absent_count: Int64,
+    members: Seq<WitnessMemberIn, 0, 64>,
+    evals: Seq<WitnessEvalIn, 0, 64>,
+    revs: Seq<WitnessRevIn, 0, 4096>
+) -> WitnessQuorumOut
+    let nr: UInt64 = revs.len()
+    let nm: UInt64 = members.len()
+    let ne: UInt64 = evals.len()
+    let empty_rev: WitnessRevIn = WitnessRevIn { target_kind: "", target_value: "" }
+    let empty_mem: WitnessMemberIn = WitnessMemberIn { id: "", key_id: "", ed_fp: "", operator_id: "", host_id: "", is_owner: false }
+    let empty_ev: WitnessEvalIn = WitnessEvalIn { member_id: "", key_id: "", ed_fp: "", operator_id: "", host_id: "", artifact_sha256: "", payload_capsule_sha: "", capsule_sha: "", equiv_key: "", expired: false }
+
+    # Precedence 2a: Direct recipe, capsule, owner, or owner artifact revocations
+    let top_rev: (Bool, Utf8<0, 32>, Int64) = repeat max_iters 4097 with i: UInt64 = 0u64
+        let ci: UInt64 = i
+        if ci >= nr then
+            break (false, "", -1i64)
+        end
+        let rv: WitnessRevIn = revs.get(ci).unwrap_or(empty_rev)
+        if str_eq(rv.target_kind, "recipe_digest") && str_eq(rv.target_value, recipe_digest) then
+            break (true, "recipe", ci as Int64)
+        end
+        let cap_hit: Bool = str_eq(rv.target_kind, "capsule_sha256") && ((req_capsule_digest.byte_len() > 0u64 && str_eq(rv.target_value, req_capsule_digest)) || (res_capsule_sha.byte_len() > 0u64 && str_eq(rv.target_value, res_capsule_sha)))
+        if cap_hit then
+            break (true, "capsule", ci as Int64)
+        end
+        if witness_rev_matches_key(rv, owner_key_id, owner_ed_fp) then
+            break (true, "owner", ci as Int64)
+        end
+        if str_eq(rv.target_kind, "artifact_sha256") && str_eq(rv.target_value, owner_sha256) then
+            break (true, "owner_artifact", ci as Int64)
+        end
+        continue(ci + 1u64)
+    end
+    if top_rev.0 then
+        return WitnessQuorumOut {
+            verdict: "revoked", issue_code: top_rev.1,
+            valid_count: 0i64, agreeing_count: 0i64, distinct_operators: 0i64, distinct_hosts: 0i64,
+            best_key: "", agreed_artifact_sha256: "", need_first_diff: false,
+            agreeing_builders: [], disagreeing_builders: [],
+            rev_hits: [WitnessRevHit { kind: top_rev.1, builder_id: owner_id, rev_idx: top_rev.2 }],
+            expired_builders: []
+        }
+    end
+
+    # Precedence 2b: Per-builder & configured witness revocations
+    let init_set: Set<Utf8<0, 256>, 128> = set_new<Utf8<0, 256>, 128>()
+    let init_hits: Seq<WitnessRevHit, 0, 512> = []
+    let init_evs: Seq<WitnessEvalIn, 0, 64> = []
+    let ev_scan: (Set<Utf8<0, 256>, 128>, Seq<WitnessRevHit, 0, 512>, Seq<WitnessEvalIn, 0, 64>) = repeat max_iters 65 with i: UInt64 = 0u64, rset: Set<Utf8<0, 256>, 128> = init_set, hits: Seq<WitnessRevHit, 0, 512> = init_hits, unrev: Seq<WitnessEvalIn, 0, 64> = init_evs
+        let ci: UInt64 = i
+        let crset: Set<Utf8<0, 256>, 128> = rset
+        let chits: Seq<WitnessRevHit, 0, 512> = hits
+        let cunrev: Seq<WitnessEvalIn, 0, 64> = unrev
+        if ci >= ne then
+            break (crset, chits, cunrev)
+        end
+        let ev: WitnessEvalIn = evals.get(ci).unwrap_or(empty_ev)
+        let rscan: (Bool, Seq<WitnessRevHit, 0, 512>) = repeat max_iters 4097 with j: UInt64 = 0u64, any_h: Bool = false, nh: Seq<WitnessRevHit, 0, 512> = chits
+            let cj: UInt64 = j
+            let cah: Bool = any_h
+            let cnh: Seq<WitnessRevHit, 0, 512> = nh
+            if cj >= nr then
+                break (cah, cnh)
+            end
+            let rv: WitnessRevIn = revs.get(cj).unwrap_or(empty_rev)
+            let cap_m: Bool = str_eq(rv.target_kind, "capsule_sha256") && ((ev.capsule_sha.byte_len() > 0u64 && str_eq(rv.target_value, ev.capsule_sha)) || (ev.payload_capsule_sha.byte_len() > 0u64 && str_eq(rv.target_value, ev.payload_capsule_sha)))
+            let hit: Bool = witness_rev_matches_key(rv, ev.key_id, ev.ed_fp) || (str_eq(rv.target_kind, "artifact_sha256") && str_eq(rv.target_value, ev.artifact_sha256)) || cap_m
+            if hit then
+                continue(cj + 1u64, true, append_revhit_512(cnh, WitnessRevHit { kind: "builder", builder_id: ev.member_id, rev_idx: cj as Int64 }))
+            else
+                continue(cj + 1u64, cah, cnh)
+            end
+        end
+        if rscan.0 then
+            continue(ci + 1u64, set_add_256(crset, ev.member_id), rscan.1, cunrev)
+        else
+            continue(ci + 1u64, crset, rscan.1, append_weval_64(cunrev, ev))
+        end
+    end
+
+    let full_rset: Set<Utf8<0, 256>, 128> = repeat max_iters 65 with i: UInt64 = 0u64, rset: Set<Utf8<0, 256>, 128> = ev_scan.0
+        let ci: UInt64 = i
+        let crset: Set<Utf8<0, 256>, 128> = rset
+        if ci >= nm then
+            break crset
+        end
+        let m: WitnessMemberIn = members.get(ci).unwrap_or(empty_mem)
+        if m.is_owner then
+            continue(ci + 1u64, crset)
+        else
+            let matched: Bool = repeat max_iters 4097 with j: UInt64 = 0u64
+                let cj: UInt64 = j
+                if cj >= nr then
+                    break false
+                end
+                if witness_rev_matches_key(revs.get(cj).unwrap_or(empty_rev), m.key_id, m.ed_fp) then
+                    break true
+                end
+                continue(cj + 1u64)
+            end
+            if matched then
+                continue(ci + 1u64, set_add_256(crset, m.id))
+            else
+                continue(ci + 1u64, crset)
+            end
+        end
+    end
+
+    let cfg_unrev: (Int64, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>) = repeat max_iters 65 with i: UInt64 = 0u64, cnt: Int64 = 0i64, ops: Set<Utf8<0, 256>, 128> = init_set, hosts: Set<Utf8<0, 256>, 128> = init_set
+        let ci: UInt64 = i
+        let ccnt: Int64 = cnt
+        let cops: Set<Utf8<0, 256>, 128> = ops
+        let chosts: Set<Utf8<0, 256>, 128> = hosts
+        if ci >= nm then
+            break (ccnt, cops, chosts)
+        end
+        let m: WitnessMemberIn = members.get(ci).unwrap_or(empty_mem)
+        if !full_rset.has(m.id) then
+            continue(ci + 1u64, ccnt + 1i64, set_add_256(cops, m.operator_id), set_add_256(chosts, m.host_id))
+        else
+            continue(ci + 1u64, ccnt, cops, chosts)
+        end
+    end
+
+    let unrev_evs: Seq<WitnessEvalIn, 0, 64> = ev_scan.2
+    let rev_fail: Bool = cfg_unrev.0 < k || (cfg_unrev.1.len() as Int64) < min_ops || (cfg_unrev.2.len() as Int64) < min_hosts || (full_rset.len() > 0u64 && (unrev_evs.len() as Int64) < k)
+    if rev_fail then
+        let ic: Utf8<0, 64> = if ev_scan.1.len() == 0u64 then "revoked_below_quorum" else "" end
+        return WitnessQuorumOut {
+            verdict: "revoked", issue_code: ic,
+            valid_count: 0i64, agreeing_count: 0i64, distinct_operators: 0i64, distinct_hosts: 0i64,
+            best_key: "", agreed_artifact_sha256: "", need_first_diff: false,
+            agreeing_builders: [], disagreeing_builders: [],
+            rev_hits: ev_scan.1, expired_builders: []
+        }
+    end
+
+    # Precedence 3: Expiry
+    if req_expired then
+        return WitnessQuorumOut {
+            verdict: "expired", issue_code: "req_expired",
+            valid_count: 0i64, agreeing_count: 0i64, distinct_operators: 0i64, distinct_hosts: 0i64,
+            best_key: "", agreed_artifact_sha256: "", need_first_diff: false,
+            agreeing_builders: [], disagreeing_builders: [],
+            rev_hits: ev_scan.1, expired_builders: []
+        }
+    end
+    let nu: UInt64 = unrev_evs.len()
+    let init_eb: Seq<Utf8<0, 256>, 0, 64> = []
+    let exp_scan: (Bool, Int64, Seq<Utf8<0, 256>, 0, 64>, Seq<WitnessEvalIn, 0, 64>) = repeat max_iters 65 with i: UInt64 = 0u64, exp_cnt: Int64 = 0i64, ebs: Seq<Utf8<0, 256>, 0, 64> = init_eb, act: Seq<WitnessEvalIn, 0, 64> = init_evs
+        let ci: UInt64 = i
+        let cec: Int64 = exp_cnt
+        let cebs: Seq<Utf8<0, 256>, 0, 64> = ebs
+        let cact: Seq<WitnessEvalIn, 0, 64> = act
+        if ci >= nu then
+            break (false, cec, cebs, cact)
+        end
+        let ev: WitnessEvalIn = unrev_evs.get(ci).unwrap_or(empty_ev)
+        if ev.expired then
+            let nebs: Seq<Utf8<0, 256>, 0, 64> = append_s256_64(cebs, ev.member_id)
+            if str_eq(ev.member_id, owner_id) then
+                break (true, cec + 1i64, nebs, cact)
+            end
+            continue(ci + 1u64, cec + 1i64, nebs, cact)
+        else
+            continue(ci + 1u64, cec, cebs, append_weval_64(cact, ev))
+        end
+    end
+    let active_evs: Seq<WitnessEvalIn, 0, 64> = exp_scan.3
+    let na: UInt64 = active_evs.len()
+    if exp_scan.0 || (exp_scan.1 > 0i64 && (na as Int64) < k) then
+        return WitnessQuorumOut {
+            verdict: "expired", issue_code: "",
+            valid_count: 0i64, agreeing_count: 0i64, distinct_operators: 0i64, distinct_hosts: 0i64,
+            best_key: "", agreed_artifact_sha256: "", need_first_diff: false,
+            agreeing_builders: [], disagreeing_builders: [],
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+
+    # Precedence 4: Upstream staleness
+    if has_stale_reason then
+        return WitnessQuorumOut {
+            verdict: "stale", issue_code: "stale",
+            valid_count: 0i64, agreeing_count: 0i64, distinct_operators: 0i64, distinct_hosts: 0i64,
+            best_key: "", agreed_artifact_sha256: "", need_first_diff: false,
+            agreeing_builders: [], disagreeing_builders: [],
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+
+    # Precedence 5 & 6: Cluster by equiv_key and pickBestCluster
+    let init_kset: Set<Utf8<0, 128>, 130> = set_new<Utf8<0, 128>, 130>()
+    let init_keys: Seq<Utf8<0, 128>, 0, 65> = []
+    let key_scan: (Set<Utf8<0, 128>, 130>, Seq<Utf8<0, 128>, 0, 65>) = repeat max_iters 65 with i: UInt64 = 0u64, ks: Set<Utf8<0, 128>, 130> = init_kset, kl: Seq<Utf8<0, 128>, 0, 65> = init_keys
+        let ci: UInt64 = i
+        let cks: Set<Utf8<0, 128>, 130> = ks
+        let ckl: Seq<Utf8<0, 128>, 0, 65> = kl
+        if ci >= na then
+            break (cks, ckl)
+        end
+        let ek: Utf8<0, 128> = active_evs.get(ci).unwrap_or(empty_ev).equiv_key
+        if cks.has(ek) then
+            continue(ci + 1u64, cks, ckl)
+        else
+            let r_add: Result<Set<Utf8<0, 128>, 130>, Unit> = cks.add(ek)
+            let nks: Set<Utf8<0, 128>, 130> = match r_add Ok(v) -> v Err(_) -> cks end
+            continue(ci + 1u64, nks, append_s128_65(ckl, ek))
+        end
+    end
+    let sorted_keys: Seq<Utf8<0, 128>, 0, 65> = key_scan.1.sort(cmp_s128)
+    let nk: UInt64 = sorted_keys.len()
+    let init_szs: Seq<Int64, 0, 64> = []
+    let best: (Utf8<0, 128>, Int64, Bool, Int64, Int64, Utf8<0, 128>, Seq<Int64, 0, 64>) = repeat max_iters 65 with i: UInt64 = 0u64, bkey: Utf8<0, 128> = "", bsz: Int64 = 0i64, bown: Bool = false, bops: Int64 = -1i64, bhosts: Int64 = -1i64, bsha: Utf8<0, 128> = "", szs: Seq<Int64, 0, 64> = init_szs
+        let ci: UInt64 = i
+        let cbkey: Utf8<0, 128> = bkey
+        let cbsz: Int64 = bsz
+        let cbown: Bool = bown
+        let cbops: Int64 = bops
+        let cbhosts: Int64 = bhosts
+        let cbsha: Utf8<0, 128> = bsha
+        let cszs: Seq<Int64, 0, 64> = szs
+        if ci >= nk then
+            break (cbkey, cbsz, cbown, cbops, cbhosts, cbsha, cszs)
+        end
+        let ck: Utf8<0, 128> = sorted_keys.get(ci).unwrap_or("")
+        let cstat: (Int64, Bool, Set<Utf8<0, 256>, 128>, Set<Utf8<0, 256>, 128>, Utf8<0, 128>) = repeat max_iters 65 with j: UInt64 = 0u64, sz: Int64 = 0i64, hown: Bool = false, ops: Set<Utf8<0, 256>, 128> = init_set, hosts: Set<Utf8<0, 256>, 128> = init_set, fsha: Utf8<0, 128> = ""
+            let cj: UInt64 = j
+            let csz: Int64 = sz
+            let chown: Bool = hown
+            let cops: Set<Utf8<0, 256>, 128> = ops
+            let chosts: Set<Utf8<0, 256>, 128> = hosts
+            let cfsha: Utf8<0, 128> = fsha
+            if cj >= na then
+                break (csz, chown, cops, chosts, cfsha)
+            end
+            let ev: WitnessEvalIn = active_evs.get(cj).unwrap_or(empty_ev)
+            if str_eq(ev.equiv_key, ck) then
+                let nfsha: Utf8<0, 128> = if csz == 0i64 then ev.artifact_sha256 else cfsha end
+                continue(cj + 1u64, csz + 1i64, chown || str_eq(ev.member_id, owner_id), set_add_256(cops, ev.operator_id), set_add_256(chosts, ev.host_id), nfsha)
+            else
+                continue(cj + 1u64, csz, chown, cops, chosts, cfsha)
+            end
+        end
+        let c_ops: Int64 = cstat.2.len() as Int64
+        let c_hosts: Int64 = cstat.3.len() as Int64
+        let better: Bool = cstat.0 > cbsz || (cstat.0 == cbsz && cstat.1 && !cbown) || (cstat.0 == cbsz && cstat.1 == cbown && c_ops + c_hosts > cbops + cbhosts)
+        let nszs: Seq<Int64, 0, 64> = append_i64_64(cszs, cstat.0)
+        if better then
+            continue(ci + 1u64, ck, cstat.0, cstat.1, c_ops, c_hosts, cstat.4, nszs)
+        else
+            continue(ci + 1u64, cbkey, cbsz, cbown, cbops, cbhosts, cbsha, nszs)
+        end
+    end
+
+    let part: (Seq<Utf8<0, 256>, 0, 64>, Seq<Utf8<0, 256>, 0, 64>) = repeat max_iters 65 with i: UInt64 = 0u64, ag: Seq<Utf8<0, 256>, 0, 64> = init_eb, dg: Seq<Utf8<0, 256>, 0, 64> = init_eb
+        let ci: UInt64 = i
+        let cag: Seq<Utf8<0, 256>, 0, 64> = ag
+        let cdg: Seq<Utf8<0, 256>, 0, 64> = dg
+        if ci >= na then
+            break (cag, cdg)
+        end
+        let ev: WitnessEvalIn = active_evs.get(ci).unwrap_or(empty_ev)
+        if str_eq(ev.equiv_key, best.0) then
+            continue(ci + 1u64, append_s256_64(cag, ev.member_id), cdg)
+        else
+            continue(ci + 1u64, cag, append_s256_64(cdg, ev.member_id))
+        end
+    end
+
+    let valid_cnt: Int64 = na as Int64
+    let b_ops: Int64 = if best.3 < 0i64 then 0i64 else best.3 end
+    let b_hosts: Int64 = if best.4 < 0i64 then 0i64 else best.4 end
+
+    if best.1 >= k then
+        if indeterminate_margin then
+            return WitnessQuorumOut {
+                verdict: "inconclusive", issue_code: "indeterminate_margin",
+                valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+                best_key: best.0, agreed_artifact_sha256: "", need_first_diff: false,
+                agreeing_builders: part.0, disagreeing_builders: part.1,
+                rev_hits: ev_scan.1, expired_builders: exp_scan.2
+            }
+        end
+        if b_ops < min_ops || b_hosts < min_hosts then
+            return WitnessQuorumOut {
+                verdict: "unverifiable", issue_code: "insufficient_independence",
+                valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+                best_key: best.0, agreed_artifact_sha256: "", need_first_diff: false,
+                agreeing_builders: part.0, disagreeing_builders: part.1,
+                rev_hits: ev_scan.1, expired_builders: exp_scan.2
+            }
+        end
+        return WitnessQuorumOut {
+            verdict: "reproduced", issue_code: "",
+            valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+            best_key: best.0, agreed_artifact_sha256: best.5, need_first_diff: false,
+            agreeing_builders: part.0, disagreeing_builders: part.1,
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+
+    # Precedence 7: Below-K outcomes
+    if nk <= 1u64 then
+        return WitnessQuorumOut {
+            verdict: "unavailable", issue_code: "",
+            valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+            best_key: best.0, agreed_artifact_sha256: "", need_first_diff: false,
+            agreeing_builders: part.0, disagreeing_builders: part.1,
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+    let need_fd: Bool = is_method_byte
+    if indeterminate_margin then
+        return WitnessQuorumOut {
+            verdict: "inconclusive", issue_code: "indeterminate_conflict",
+            valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+            best_key: best.0, agreed_artifact_sha256: "", need_first_diff: need_fd,
+            agreeing_builders: part.0, disagreeing_builders: part.1,
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+    let ties: Int64 = repeat max_iters 65 with i: UInt64 = 0u64, cnt: Int64 = 0i64
+        let ci: UInt64 = i
+        let ccnt: Int64 = cnt
+        if ci >= nk then
+            break ccnt
+        end
+        if best.6.get(ci).unwrap_or(-1i64) == best.1 then
+            continue(ci + 1u64, ccnt + 1i64)
+        else
+            continue(ci + 1u64, ccnt)
+        end
+    end
+    if nk >= 3u64 && ties >= 2i64 then
+        return WitnessQuorumOut {
+            verdict: "inconclusive", issue_code: "multi_way_tie",
+            valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+            best_key: best.0, agreed_artifact_sha256: "", need_first_diff: need_fd,
+            agreeing_builders: part.0, disagreeing_builders: part.1,
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+    if best.1 + absent_count < k then
+        return WitnessQuorumOut {
+            verdict: "signed_mismatch", issue_code: "",
+            valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+            best_key: best.0, agreed_artifact_sha256: "", need_first_diff: need_fd,
+            agreeing_builders: part.0, disagreeing_builders: part.1,
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+    if valid_cnt >= k then
+        return WitnessQuorumOut {
+            verdict: "inconclusive", issue_code: "split_without_k",
+            valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+            best_key: best.0, agreed_artifact_sha256: "", need_first_diff: need_fd,
+            agreeing_builders: part.0, disagreeing_builders: part.1,
+            rev_hits: ev_scan.1, expired_builders: exp_scan.2
+        }
+    end
+    WitnessQuorumOut {
+        verdict: "unavailable", issue_code: "",
+        valid_count: valid_cnt, agreeing_count: best.1, distinct_operators: b_ops, distinct_hosts: b_hosts,
+        best_key: best.0, agreed_artifact_sha256: "", need_first_diff: need_fd,
+        agreeing_builders: part.0, disagreeing_builders: part.1,
+        rev_hits: ev_scan.1, expired_builders: exp_scan.2
+    }
+end
+
+export pure fn validate_exec_request_core(
+    schema: Utf8<0, 128>,
+    req_id: Utf8<0, 256>,
+    req_id_utf8: Bool,
+    src_rev: Utf8<0, 512>,
+    src_rev_utf8: Bool,
+    max_src_bytes: UInt64,
+    recipe_dig: Utf8<0, 128>,
+    capsule_sha: Utf8<0, 128>,
+    issued_s: Int64,
+    issued_ns: Int64,
+    exp_s: Int64,
+    exp_ns: Int64,
+    now_s: Int64,
+    now_ns: Int64
+) -> CoreErr
+    if !str_eq(schema, "speculum/execution-request/v1") then
+        return err_c("handoff", "unexpected request schema")
+    end
+    let v1: CoreErr = validate_text_1024("request_id", req_id, 128u64, false, true, req_id_utf8)
+    if !v1.ok then
+        return err_c("handoff", v1.message)
+    end
+    let v2: CoreErr = validate_text_1024("source_revision", src_rev, max_src_bytes, false, true, src_rev_utf8)
+    if !v2.ok then
+        return err_c("handoff", v2.message)
+    end
+    if !is_valid_sha256(recipe_dig) then
+        return err_c("handoff", "invalid recipe_digest")
+    end
+    if capsule_sha.byte_len() > 0u64 && !is_valid_sha256(capsule_sha) then
+        return err_c("handoff", "invalid capsule_sha256")
+    end
+    if !ts_gt(exp_s, exp_ns, issued_s, issued_ns) then
+        return err_c("handoff", "expires_at_utc must be strictly after issued_at_utc")
+    end
+    if ts_gt(issued_s, issued_ns, now_s, now_ns) then
+        return err_c("handoff", "clock precedes issued_at_utc")
+    end
+    if ts_ge(now_s, now_ns, exp_s, exp_ns) then
+        return err_c("expired", "execution request expired")
+    end
+    ok_c()
+end
+
+export pure fn validate_produced_artifact(name: Utf8<0, 512>, name_utf8: Bool, sha: Utf8<0, 128>, size: Int64) -> CoreErr
+    let vn: CoreErr = validate_text_1024("artifact name", name, 256u64, false, true, name_utf8)
+    if !vn.ok then
+        return err_c("handoff", vn.message)
+    end
+    let n: UInt64 = name.byte_len()
+    let has_sep: Bool = repeat max_iters 257 with i: UInt64 = 0u64
+        let ci: UInt64 = i
+        if ci >= n then
+            break false
+        end
+        let b: UInt8 = name.byte_at(ci).unwrap_or(0u8)
+        if b == 47u8 || b == 92u8 then
+            break true
+        end
+        continue(ci + 1u64)
+    end
+    if has_sep then
+        return err_c("handoff", "artifact name contains path separator")
+    end
+    if !is_valid_sha256(sha) || size < 0i64 then
+        return err_c("handoff", "invalid artifact digest or size")
+    end
+    ok_c()
+end
+
+export pure fn validate_exec_result_core(
+    schema: Utf8<0, 128>,
+    res_req_id: Utf8<0, 256>,
+    req_id: Utf8<0, 256>,
+    provider_id: Utf8<0, 512>,
+    provider_utf8: Bool,
+    operator_id: Utf8<0, 512>,
+    operator_utf8: Bool,
+    host_id: Utf8<0, 512>,
+    host_utf8: Bool,
+    iso_domain: Utf8<0, 512>,
+    iso_utf8: Bool,
+    art_count: Int64,
+    issued_s: Int64,
+    issued_ns: Int64,
+    exp_s: Int64,
+    exp_ns: Int64,
+    comp_s: Int64,
+    comp_ns: Int64,
+    has_att: Bool,
+    has_ext: Bool
+) -> CoreErr
+    if !str_eq(schema, "speculum/execution-result/v1") then
+        return err_c("handoff", "unexpected result schema")
+    end
+    if !str_eq(res_req_id, req_id) then
+        return err_c("handoff", "result request_id does not match request")
+    end
+    let v1: CoreErr = validate_text_1024("provider_id", provider_id, 256u64, false, true, provider_utf8)
+    if !v1.ok then
+        return err_c("handoff", v1.message)
+    end
+    let v2: CoreErr = validate_text_1024("operator_id", operator_id, 256u64, false, true, operator_utf8)
+    if !v2.ok then
+        return err_c("handoff", v2.message)
+    end
+    let v3: CoreErr = validate_text_1024("host_id", host_id, 256u64, false, true, host_utf8)
+    if !v3.ok then
+        return err_c("handoff", v3.message)
+    end
+    let v4: CoreErr = validate_text_1024("isolation_domain", iso_domain, 256u64, true, true, iso_utf8)
+    if !v4.ok then
+        return err_c("handoff", v4.message)
+    end
+    if art_count <= 0i64 then
+        return err_c("handoff", "produced_artifacts must not be empty")
+    end
+    if ts_gt(issued_s, issued_ns, comp_s, comp_ns) || ts_ge(comp_s, comp_ns, exp_s, exp_ns) then
+        return err_c("handoff", "completed_at_utc outside active request window")
+    end
+    if !has_att && !has_ext then
+        return err_c("handoff", "execution result requires signed attestation or extended_attestation")
+    end
+    if has_att && has_ext then
+        return err_c("handoff", "specify either attestation or extended_attestation, not both")
+    end
+    ok_c()
+end
+
+export pure fn validate_exec_att_bindings(
+    is_ext: Bool,
+    att_src: Utf8<0, 512>,
+    req_src: Utf8<0, 512>,
+    att_rec: Utf8<0, 128>,
+    req_rec: Utf8<0, 128>,
+    att_method: Utf8<0, 64>,
+    req_method: Utf8<0, 64>,
+    att_mp_hash: Utf8<0, 128>,
+    req_mp_hash: Utf8<0, 128>,
+    att_op: Utf8<0, 256>,
+    res_op: Utf8<0, 256>,
+    att_host: Utf8<0, 256>,
+    res_host: Utf8<0, 256>,
+    art_found: Bool,
+    art_size: Int64,
+    att_size: Int64
+) -> CoreErr
+    if !str_eq(att_src, req_src) || !str_eq(att_rec, req_rec) then
+        return err_c("handoff", "attestation source/recipe disagrees with execution request")
+    end
+    if is_ext then
+        if att_method.byte_len() > 0u64 && !str_eq(att_method, req_method) then
+            return err_c("handoff", "attestation method disagrees with request")
+        end
+        if att_mp_hash.byte_len() > 0u64 && !str_eq(att_mp_hash, req_mp_hash) then
+            return err_c("handoff", "attestation method_policy_sha256 disagrees with request")
+        end
+        if att_op.byte_len() > 0u64 && !str_eq(att_op, res_op) then
+            return err_c("handoff", "attestation operator_id disagrees with result operator_id")
+        end
+        if att_host.byte_len() > 0u64 && !str_eq(att_host, res_host) then
+            return err_c("handoff", "attestation host_id disagrees with result host_id")
+        end
+    end
+    if !art_found || art_size != att_size then
+        return err_c("handoff", "attested artifact not present in produced_artifacts")
+    end
+    ok_c()
+end
+
+# ---------------------------------------------------------------------------
+# Spec Helpers
+# ---------------------------------------------------------------------------
+
+export pure fn spec_status_is(v: Utf8<0, 32>, want: Utf8<0, 32>) -> Bool
+    str_eq(lifecycle_status_for_verdict(v), want)
+end
+
+export pure fn spec_lifecycle_revoked_beats_expired() -> Bool
+    let sha: Utf8<0, 128> = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let rv: ActiveRevItem = ActiveRevItem { target_kind: "artifact_sha256", target_value: sha, effective_at_utc: "2026-01-01T00:00:00Z", reason: "bad" }
+    let inp: LifecycleEvalIn = LifecycleEvalIn {
+        base_verdict: "reproduced", artifact_sha256: sha, recipe_digest: "", capsule_sha256: "",
+        signer_ids: [], ed25519_sha256s: [], has_created: true, created_sec: 100i64, created_nsec: 0i64,
+        has_expires: true, expires_sec: 200i64, expires_nsec: 0i64, max_age_seconds: 0i64,
+        now_sec: 300i64, now_nsec: 0i64, active_revs: [rv], stale_reason: "old",
+        created_at_utc: "2026-01-01T00:01:40Z", expires_at_utc: "2026-01-01T00:03:20Z",
+        deadline_utc: "2026-01-01T00:03:20Z", now_utc: "2026-01-01T00:05:00Z"
+    }
+    let out: LifecycleEvalOut = evaluate_lifecycle_core(inp)
+    str_eq(out.verdict, "revoked") && str_eq(out.status, "error") && out.matched_revoked.len() == 1u64
+end
+
+export pure fn spec_quorum_indep_fail() -> Bool
+    let a1: QuorumActiveInfo = QuorumActiveInfo { builder_id: "b1", role: "owner", operator_id: "op1", host_id: "h1", artifact_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    let a2: QuorumActiveInfo = QuorumActiveInfo { builder_id: "b2", role: "witness", operator_id: "op1", host_id: "h2", artifact_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    let cl: QuorumClusterIn = QuorumClusterIn { key: "k1", builders: ["b1", "b2"] }
+    let out: QuorumPhase2Out = decide_quorum_from_clusters(2i64, 2i64, 2i64, 2i64, "byte", 2i64, 0i64, false, "", false, [a1, a2], [cl])
+    str_eq(out.verdict, "unverifiable") && out.distinct_ops == 1i64 && out.distinct_hosts == 2i64
+end
+
+export pure fn spec_tessera_valid() -> Bool
+    let m1: TesseraMemberIn = TesseraMemberIn { role: "owner", key_valid: true, id: "id1", key_id: "id1", sign_hex: "s1", enc_hex: "e1", operator_id: "op1", host_id: "h1", isolation_domain: "", utf8_ok: true }
+    let m2: TesseraMemberIn = TesseraMemberIn { role: "witness", key_valid: true, id: "id2", key_id: "id2", sign_hex: "s2", enc_hex: "e2", operator_id: "op2", host_id: "h2", isolation_domain: "", utf8_ok: true }
+    validate_tessera_quorum("tessera/quorum/v1", 2i64, 2i64, 2i64, 2i64, [m1, m2]).ok
+end
+
+export record AttestationCheckIn
+    schema: Utf8<0, 256>
+    expected_schema: Utf8<0, 256>
+    artifact_name: Utf8<0, 2048>
+    artifact_name_utf8: Bool
+    artifact_sha256: Utf8<0, 128>
+    empty_file_sha256: Utf8<0, 128>
+    artifact_size: Int64
+    source_revision: Utf8<0, 2048>
+    source_rev_utf8: Bool
+    recipe_digest: Utf8<0, 128>
+    recipe_note: Utf8<0, 2048>
+    recipe_note_utf8: Bool
+    builder_label: Utf8<0, 2048>
+    builder_label_utf8: Bool
+    signer_id: Utf8<0, 256>
+    pinned_id: Utf8<0, 256>
+    signer_ed25519: Utf8<0, 256>
+    pinned_ed25519: Utf8<0, 256>
+    created_at_utc: Utf8<0, 128>
+    proof_created_at: Utf8<0, 128>
+    stream_id: Utf8<0, 256>
+    stream_prefix: Utf8<0, 128>
+    is_extended: Bool
+    method: Utf8<0, 256>
+    method_valid: Bool
+    method_policy_sha256: Utf8<0, 128>
+    has_expires: Bool
+    expires_valid_order: Bool
+end
+
+export pure fn validate_artifact_name_clean(name: Utf8<0, 2048>, utf8_ok: Bool) -> CoreErr
+    let vt: CoreErr = validate_text_field("artifact_name", name, 256u64, utf8_ok)
+    if !vt.ok then
+        return vt
+    end
+    if str_eq(name, ".") || str_eq(name, "..") || name.contains("/") || name.contains("\\") then
+        return err_c("invalid_input", "artifact_name must be a clean filename without path separators")
+    end
+    ok_c()
+end
+
+export pure fn validate_attestation_payload_core(in: AttestationCheckIn) -> CoreErr
+    if in.schema.byte_len() == 0u64 then
+        return err_c("missing_data", "payload schema is missing")
+    end
+    if !str_eq(in.schema, in.expected_schema) then
+        return err_c("tampered_attestation", concat_512("unexpected payload schema ", in.schema))
+    end
+    let va: CoreErr = validate_artifact_name_clean(in.artifact_name, in.artifact_name_utf8)
+    if !va.ok then
+        return va
+    end
+    if !is_valid_sha256(in.artifact_sha256) then
+        return err_c("invalid_input", "artifact_sha256 must be 64 lowercase hex characters")
+    end
+    if in.artifact_size < 0i64 then
+        return err_c("invalid_input", "artifact_size must be >= 0")
+    end
+    let is_zero: Bool = in.artifact_size == 0i64
+    let is_empty_hash: Bool = str_eq(in.artifact_sha256, in.empty_file_sha256)
+    if is_zero != is_empty_hash then
+        return err_c("tampered_attestation", concat_512("artifact_size ", concat_512(fmt_i64(in.artifact_size), " is inconsistent with artifact_sha256")))
+    end
+    let vs: CoreErr = validate_text_field("source_revision", in.source_revision, 256u64, in.source_rev_utf8)
+    if !vs.ok then
+        return vs
+    end
+    if !is_valid_sha256(in.recipe_digest) then
+        return err_c("invalid_input", "recipe_digest must be 64 lowercase hex characters")
+    end
+    if in.recipe_note.byte_len() > 0u64 then
+        let vrn: CoreErr = validate_text_field("recipe_note", in.recipe_note, 2048u64, in.recipe_note_utf8)
+        if !vrn.ok then
+            return vrn
+        end
+    end
+    if in.builder_label.byte_len() > 0u64 then
+        let vbl: CoreErr = validate_text_field("builder_label", in.builder_label, 256u64, in.builder_label_utf8)
+        if !vbl.ok then
+            return vbl
+        end
+    end
+    if !str_eq(in.signer_id, in.pinned_id) then
+        return err_c("signature_invalid", "payload signer_id does not match pinned key ID")
+    end
+    if !str_eq(in.signer_ed25519, in.pinned_ed25519) then
+        return err_c("signature_invalid", "payload signer_ed25519_sha256 does not match pinned Ed25519 key")
+    end
+    if !str_eq(in.created_at_utc, in.proof_created_at) then
+        return err_c("tampered_attestation", "payload created_at_utc does not match signed packet timestamp")
+    end
+    let rp: Result<Utf8<0, 512>, Unit> = in.artifact_sha256.byte_slice(0u64, 16u64)
+    let pref16: Utf8<0, 512> = match rp
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+    if !str_eq(in.stream_id, concat_512(in.stream_prefix, pref16)) then
+        return err_c("tampered_attestation", "signed packet stream_id does not match artifact_sha256 prefix")
+    end
+    if in.is_extended then
+        if in.method.byte_len() > 0u64 && !in.method_valid then
+            return err_c("invalid_input", concat_512("unsupported method ", in.method))
+        end
+        if in.method_policy_sha256.byte_len() > 0u64 && !is_valid_sha256(in.method_policy_sha256) then
+            return err_c("invalid_input", "method_policy_sha256 must be 64 lowercase hex characters")
+        end
+        if in.has_expires && !in.expires_valid_order then
+            return err_c("invalid_input", "expires_at_utc must be after created_at_utc")
+        end
+    end
+    ok_c()
+end
+
+export record CapsuleManifestCheckIn
+    schema: Utf8<0, 256>
+    expected_schema: Utf8<0, 256>
+    capsule_id: Utf8<0, 512>
+    capsule_id_utf8: Bool
+    parent_sha256: Utf8<0, 128>
+    has_expires: Bool
+    exp_after_created: Bool
+    disclosure_mode: Utf8<0, 64>
+    source_revision: Utf8<0, 512>
+    source_rev_utf8: Bool
+    recipe_digest: Utf8<0, 128>
+    method: Utf8<0, 128>
+    method_valid: Bool
+    method_policy_sha256: Utf8<0, 128>
+    quorum_policy_sha256: Utf8<0, 128>
+    tree_sha256: Utf8<0, 128>
+    verdict: Utf8<0, 64>
+    report_schema: Utf8<0, 256>
+    exp_quorum_schema: Utf8<0, 256>
+    exp_cmp_schema: Utf8<0, 256>
+end
+
+pure fn path_for_err_512(s: Utf8<0, 1024>) -> Utf8<0, 512>
+    if s.byte_len() > 400u64 then
+        return "<long-path>"
+    end
+    let r: Result<Utf8<0, 512>, Unit> = s.byte_slice(0u64, s.byte_len())
+    match r
+        Ok(v) -> v
+        Err(_) -> ""
+    end
+end
+
+export pure fn validate_capsule_manifest_header(in: CapsuleManifestCheckIn) -> CoreErr
+    if !str_eq(in.schema, in.expected_schema) then
+        return err_c("capsule_invalid", concat_512("unexpected manifest schema ", in.schema))
+    end
+    let vc: CoreErr = validate_text_field("capsule_id", in.capsule_id, 256u64, in.capsule_id_utf8)
+    if !vc.ok then
+        return vc
+    end
+    if in.parent_sha256.byte_len() > 0u64 && !is_valid_sha256(in.parent_sha256) then
+        return err_c("capsule_invalid", "invalid parent_capsule_sha256")
+    end
+    if in.has_expires && !in.exp_after_created then
+        return err_c("capsule_invalid", "manifest expires_at_utc must be after created_at_utc")
+    end
+    if !str_eq(in.disclosure_mode, "full") && !str_eq(in.disclosure_mode, "redacted") && !str_eq(in.disclosure_mode, "encrypted") then
+        return err_c("capsule_invalid", concat_512("invalid disclosure_mode ", in.disclosure_mode))
+    end
+    let vs: CoreErr = validate_text_field("source_revision", in.source_revision, 256u64, in.source_rev_utf8)
+    if !vs.ok then
+        return vs
+    end
+    if !is_valid_sha256(in.recipe_digest) || !in.method_valid || !is_valid_sha256(in.method_policy_sha256) || !is_valid_sha256(in.quorum_policy_sha256) || !is_valid_sha256(in.tree_sha256) then
+        return err_c("capsule_invalid", "invalid manifest digests or method")
+    end
+    if !str_eq(in.verdict, "reproduced") && !str_eq(in.verdict, "divergent") && !str_eq(in.verdict, "unavailable") && !str_eq(in.verdict, "unverifiable") && !str_eq(in.verdict, "revoked") then
+        return err_c("capsule_invalid", concat_512("invalid manifest verdict ", in.verdict))
+    end
+    if !str_eq(in.report_schema, in.exp_quorum_schema) && !str_eq(in.report_schema, in.exp_cmp_schema) then
+        return err_c("capsule_invalid", concat_512("unexpected report_schema ", in.report_schema))
+    end
+    ok_c()
+end
+
+export pure fn validate_capsule_entry_rules(
+    path: Utf8<0, 1024>,
+    sha: Utf8<0, 128>,
+    size: Int64,
+    classification: Utf8<0, 64>,
+    redacted: Bool,
+    encrypted: Bool,
+    disclosure_mode: Utf8<0, 64>,
+    has_plain: Bool,
+    enc_path: Utf8<0, 1024>,
+    enc_sha: Utf8<0, 128>
+) -> CoreErr
+    let p512: Utf8<0, 512> = path_for_err_512(path)
+    if !is_valid_sha256(sha) || size < 0i64 then
+        return err_c("capsule_invalid", concat_512("invalid entry digest or size for ", p512))
+    end
+    if !str_eq(classification, "public") && !str_eq(classification, "restricted") && !str_eq(classification, "redacted") then
+        return err_c("capsule_invalid", concat_512("invalid classification for ", p512))
+    end
+    if redacted && encrypted then
+        return err_c("capsule_invalid", concat_512("entry cannot be both redacted and encrypted: ", p512))
+    end
+    if redacted then
+        if str_eq(disclosure_mode, "full") then
+            return err_c("capsule_invalid", "redacted entry disallowed in full disclosure_mode")
+        end
+        if has_plain then
+            return err_c("capsule_tampered", concat_512("redacted plaintext must be absent from zip: ", p512))
+        end
+    end
+    if encrypted then
+        if str_eq(disclosure_mode, "full") then
+            return err_c("capsule_invalid", "encrypted entry disallowed in full disclosure_mode")
+        end
+        if has_plain then
+            return err_c("capsule_tampered", concat_512("plaintext must be absent when encrypted: ", p512))
+        end
+        let want_enc: Utf8<0, 1030> = path.concat(".farix")
+        if !str_eq(enc_path, want_enc) || !is_valid_sha256(enc_sha) then
+            return err_c("capsule_invalid", concat_512("invalid encrypted metadata for ", p512))
+        end
+    end
+    ok_c()
+end
+
+export pure fn validate_redaction_record_meta(
+    path: Utf8<0, 1024>,
+    e_sha: Utf8<0, 128>,
+    e_size: Int64,
+    e_redacted: Bool,
+    e_encrypted: Bool,
+    e_enc_path: Utf8<0, 1024>,
+    e_enc_sha: Utf8<0, 128>,
+    r_sha: Utf8<0, 128>,
+    r_size: Int64,
+    r_mode: Utf8<0, 64>,
+    r_enc_path: Utf8<0, 1024>,
+    r_enc_sha: Utf8<0, 128>
+) -> CoreErr
+    let p512: Utf8<0, 512> = path_for_err_512(path)
+    if !str_eq(r_sha, e_sha) || r_size != e_size then
+        return err_c("capsule_tampered", concat_512("redaction commitment mismatch for ", p512))
+    end
+    if e_redacted && !str_eq(r_mode, "redacted") then
+        return err_c("capsule_invalid", concat_512("redaction mode mismatch for ", p512))
+    end
+    if e_encrypted && (!str_eq(r_mode, "encrypted") || !str_eq(r_enc_path, e_enc_path) || !str_eq(r_enc_sha, e_enc_sha)) then
+        return err_c("capsule_tampered", concat_512("encrypted redaction metadata mismatch for ", p512))
+    end
+    ok_c()
+end
+
+export pure fn validate_capsule_pack_report(
+    is_quorum: Bool,
+    rep_schema: Utf8<0, 256>,
+    exp_schema: Utf8<0, 256>,
+    verdict: Utf8<0, 128>,
+    rep_method: Utf8<0, 128>,
+    policy_method: Utf8<0, 128>,
+    rep_mp_sha: Utf8<0, 256>,
+    mp_hash: Utf8<0, 128>,
+    has_expires: Bool,
+    exp_after_created: Bool
+) -> CoreErr
+    if !str_eq(rep_schema, exp_schema) then
+        if is_quorum then
+            return err_c("capsule_invalid", concat_512("unexpected quorum report schema ", rep_schema))
+        else
+            return err_c("capsule_invalid", concat_512("unexpected comparison report schema ", rep_schema))
+        end
+    end
+    if !str_eq(verdict, "reproduced") && !str_eq(verdict, "divergent") && !str_eq(verdict, "unavailable") && !str_eq(verdict, "unverifiable") && !str_eq(verdict, "revoked") then
+        return err_c("capsule_invalid", concat_512("invalid verdict ", verdict))
+    end
+    if is_quorum then
+        if rep_method.byte_len() > 0u64 && !str_eq(rep_method, policy_method) then
+            return err_c("capsule_invalid", concat_512("report method disagrees with method_policy: ", rep_method))
+        end
+        if rep_mp_sha.byte_len() > 0u64 && !str_eq(rep_mp_sha, mp_hash) then
+            return err_c("capsule_invalid", "report method_policy_sha256 disagrees with method_policy")
+        end
+    end
+    if has_expires && !exp_after_created then
+        return err_c("capsule_invalid", "expires_at_utc must be strictly after created_at_utc")
+    end
+    ok_c()
+end
+
+export pure fn default_disclosure_reason(mode: Utf8<0, 64>) -> Utf8<0, 128>
+    if str_eq(mode, "public_metadata") then
+        return "redacted for public metadata disclosure"
+    end
+    if str_eq(mode, "encrypted_recipients") then
+        return "encrypted for designated recipients"
+    end
+    if str_eq(mode, "slot_allowlist") then
+        return "redacted outside slot allowlist"
+    end
+    ""
+end
+
+export pure fn decide_disclosure_action(
+    mode: Utf8<0, 64>,
+    is_artifact: Bool,
+    has_encrypt_set: Bool,
+    in_encrypt: Bool,
+    in_allow: Bool
+) -> Utf8<0, 16>
+    if str_eq(mode, "public_metadata") then
+        if is_artifact then
+            return "redact"
+        end
+        return "keep"
+    end
+    if str_eq(mode, "encrypted_recipients") then
+        if has_encrypt_set then
+            return if in_encrypt then "encrypt" else "keep" end
+        end
+        if is_artifact then
+            return "encrypt"
+        end
+        return "keep"
+    end
+    if str_eq(mode, "slot_allowlist") then
+        if has_encrypt_set && in_encrypt then
+            return "encrypt"
+        end
+        if !in_allow then
+            return "redact"
+        end
+        return "keep"
+    end
+    "keep"
+end
+
+pure fn is_valid_sha256_512(s: Utf8<0, 512>) -> Bool
+    if s.byte_len() != 64u64 then
+        return false
+    end
+    let r: Result<Utf8<0, 128>, Unit> = s.byte_slice(0u64, 64u64)
+    match r
+        Ok(v) -> is_valid_sha256(v)
+        Err(_) -> false
+    end
+end
+
+pure fn is_valid_witness_method_128(m: Utf8<0, 128>) -> Bool
+    if m.byte_len() > 32u64 then
+        return false
+    end
+    let r: Result<Utf8<0, 64>, Unit> = m.byte_slice(0u64, m.byte_len())
+    match r
+        Ok(v) -> is_valid_witness_method(v)
+        Err(_) -> false
+    end
+end
+
+export pure fn validate_witness_quorum_inputs(
+    source: Utf8<0, 512>,
+    recipe: Utf8<0, 512>,
+    method: Utf8<0, 128>,
+    method_policy_sha256: Utf8<0, 512>,
+    capsule_policy_sha256: Utf8<0, 512>
+) -> CoreErr
+    if !is_valid_sha256_512(source) || !is_valid_sha256_512(recipe) then
+        return err_c("invalid_input", "source and recipe require lowercase SHA-256 digests")
+    end
+    if !is_valid_witness_method_128(method) then
+        return err_c("invalid_input", concat_512("unsupported verification method ", method))
+    end
+    if !is_valid_sha256_512(method_policy_sha256) then
+        return err_c("invalid_input", "method_policy_sha256 requires a lowercase SHA-256 digest")
+    end
+    if capsule_policy_sha256.byte_len() > 0u64 && !is_valid_sha256_512(capsule_policy_sha256) then
+        return err_c("invalid_input", "capsule_policy_sha256 requires a lowercase SHA-256 digest")
+    end
+    ok_c()
+end
+
+export record WitnessOpenBindIn
+    pkt_kind_ok: Bool
+    seq_ok: Bool
+    stream_prefix_ok: Bool
+    stream_suffix: Utf8<0, 128>
+    decoded_match: Bool
+    has_decoded_exp: Bool
+    exp_after_issued: Bool
+    now_before_issued: Bool
+    allow_expired: Bool
+    now_before_expires: Bool
+end
+
+export pure fn validate_quorum_open_bind(in: WitnessOpenBindIn) -> CoreErr
+    if !in.pkt_kind_ok || !in.seq_ok || !in.stream_prefix_ok then
+        return err_c("invalid_input", "wrong quorum request stream")
+    end
+    if !is_valid_hex_digest(in.stream_suffix, 32u64) then
+        return err_c("invalid_input", "wrong quorum request stream nonce")
+    end
+    if !in.decoded_match then
+        return err_c("invalid_input", "signed quorum members, inputs, or capsule manifest digest do not match local selection")
+    end
+    if in.has_decoded_exp && !in.exp_after_issued then
+        return err_c("invalid_input", "request expires_at_utc must be after created_at_utc")
+    end
+    if in.now_before_issued then
+        return err_c("invalid_input", "request precedes current clock")
+    end
+    if !in.allow_expired && !in.now_before_expires then
+        return err_c("expired", "request window closed")
+    end
+    ok_c()
+end
+
+export pure fn validate_witness_respond(
+    artifact_name: Utf8<0, 2048>,
+    artifact_name_utf8: Bool,
+    method: Utf8<0, 64>,
+    method_digest: Utf8<0, 512>,
+    artifact_sha256: Utf8<0, 128>,
+    req_cap_digest: Utf8<0, 128>,
+    cap_sha256: Utf8<0, 512>
+) -> CoreErr
+    let va: CoreErr = validate_artifact_name_clean(artifact_name, artifact_name_utf8)
+    if !va.ok then
+        return va
+    end
+    if str_eq(method, "byte") then
+        if method_digest.byte_len() > 0u64 && !str_eq(method_digest, artifact_sha256) then
+            return err_c("invalid_input", "byte method_digest must match artifact_sha256 when specified")
+        end
+    else
+        if !is_valid_sha256_512(method_digest) then
+            return err_c("invalid_input", "non-byte verification requires lowercase SHA-256 method_digest")
+        end
+    end
+    if req_cap_digest.byte_len() > 0u64 && cap_sha256.byte_len() == 0u64 then
+        return err_c("invalid_input", "capsule_sha256 is required for capsule-bound quorum request")
+    end
+    if cap_sha256.byte_len() > 0u64 && !is_valid_sha256_512(cap_sha256) then
+        return err_c("invalid_input", "capsule_sha256 requires a lowercase SHA-256 digest")
+    end
+    ok_c()
+end
+
+export record WitnessReplyBindIn
+    pinned_match: Bool
+    artifact_name: Utf8<0, 2048>
+    artifact_name_utf8: Bool
+    artifact_sha256: Utf8<0, 128>
+    artifact_size: Int64
+    method: Utf8<0, 64>
+    method_digest: Utf8<0, 512>
+    capsule_sha256: Utf8<0, 512>
+    req_capsule_manifest_digest: Utf8<0, 128>
+    allow_capsule_hash_mismatch: Bool
+end
+
+export pure fn validate_witness_reply_binding(in: WitnessReplyBindIn) -> CoreErr
+    if !in.pinned_match then
+        return err_c("invalid_input", "witness reply does not match pinned quorum member, request, or method")
+    end
+    let va: CoreErr = validate_artifact_name_clean(in.artifact_name, in.artifact_name_utf8)
+    if !va.ok then
+        return va
+    end
+    if !is_valid_sha256(in.artifact_sha256) || in.artifact_size < 0i64 then
+        return err_c("invalid_input", "invalid witness artifact digest or size")
+    end
+    let empty_hash: Bool = str_eq(in.artifact_sha256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    if (in.artifact_size == 0i64) != empty_hash then
+        return err_c("invalid_input", "artifact_size is inconsistent with artifact_sha256")
+    end
+    if str_eq(in.method, "byte") then
+        if in.method_digest.byte_len() > 0u64 && !str_eq(in.method_digest, in.artifact_sha256) then
+            return err_c("invalid_input", "byte method_digest disagrees with artifact_sha256")
+        end
+    else
+        if !is_valid_sha256_512(in.method_digest) then
+            return err_c("invalid_input", "non-byte witness reply missing valid method_digest")
+        end
+    end
+    if in.capsule_sha256.byte_len() > 0u64 && !is_valid_sha256_512(in.capsule_sha256) then
+        return err_c("invalid_input", "invalid witness capsule_sha256")
+    end
+    if in.req_capsule_manifest_digest.byte_len() > 0u64 && !in.allow_capsule_hash_mismatch && !str_eq(in.capsule_sha256, in.req_capsule_manifest_digest) then
+        return err_c("invalid_input", "witness reply capsule_sha256 does not match bound capsule_manifest_digest")
+    end
+    ok_c()
+end
+
+export record ReporterSignOut
+    ok: Bool
+    message: Utf8<0, 512>
+    subject: Utf8<0, 512>
+end
+
+export pure fn validate_reporter_sign_probe(
+    schema: Utf8<0, 512>,
+    expected_schema: Utf8<0, 256>,
+    project: Utf8<0, 512>,
+    project_non_blank: Bool,
+    subject: Utf8<0, 512>
+) -> ReporterSignOut
+    if !str_eq(schema, expected_schema) then
+        return ReporterSignOut { ok: false, message: concat_512("report schema != ", expected_schema), subject: "" }
+    end
+    if !project_non_blank then
+        return ReporterSignOut { ok: false, message: "report project must not be empty", subject: "" }
+    end
+    if subject.byte_len() == 0u64 then
+        return ReporterSignOut { ok: true, message: "", subject: project }
+    end
+    if !str_eq(subject, project) then
+        return ReporterSignOut { ok: false, message: concat_512("report project does not match expected subject ", subject), subject: "" }
+    end
+    ReporterSignOut { ok: true, message: "", subject: subject }
+end
+
+export pure fn spec_verdict_len_check(k: Int64) -> Bool
+    if k == 0i64 then
+        return is_valid_verdict("reproduced")
+    end
+    if k == 1i64 then
+        return is_valid_verdict("revoked")
+    end
+    !is_valid_verdict("unknown_x")
+end
+
+export pure fn entry_state_token(redacted: Bool, encrypted: Bool, enc_sha: Utf8<0, 128>) -> Utf8<0, 160>
+    if redacted then
+        return "redacted"
+    end
+    if encrypted then
+        let r: Result<Utf8<0, 160>, Unit> = "encrypted:".concat(enc_sha)
+        return match r Ok(v) -> v Err(_) -> "encrypted:" end
+    end
+    "present"
+end
+
+export pure fn validate_keyfile_loaded(
+    is_private: Bool,
+    schema: Utf8<0, 256>,
+    exp_schema: Utf8<0, 256>,
+    derived_match: Bool,
+    pub_id_match: Bool,
+    ed_sha_match: Bool
+) -> CoreErr
+    if !str_eq(schema, exp_schema) then
+        if is_private then
+            return err_c("invalid_key", concat_512("unexpected private key schema ", schema))
+        end
+        return err_c("invalid_key", concat_512("unexpected public key schema ", schema))
+    end
+    if is_private && !derived_match then
+        return err_c("invalid_key", "private key does not match embedded public key")
+    end
+    if !pub_id_match then
+        if is_private then
+            return err_c("invalid_key", "public_id mismatch in private key file")
+        end
+        return err_c("invalid_key", "public_id does not match pinned public key")
+    end
+    if !ed_sha_match then
+        if is_private then
+            return err_c("invalid_key", "ed25519_sha256 mismatch in private key file")
+        end
+        return err_c("invalid_key", "ed25519_sha256 does not match pinned public key")
+    end
+    ok_c()
+end
+
+export pure fn format_rev_hit_issue(kind: Utf8<0, 32>, builder_id: Utf8<0, 256>, reason: Utf8<0, 2048>) -> Utf8<0, 2304>
+    let prefix: Utf8<0, 300> = if str_eq(kind, "recipe") then
+        "recipe revoked: "
+    else
+        if str_eq(kind, "capsule") then
+            "capsule revoked: "
+        else
+            if str_eq(kind, "owner") then
+                "owner revoked: "
+            else
+                if str_eq(kind, "owner_artifact") then
+                    "owner artifact revoked: "
+                else
+                    let p1: Result<Utf8<0, 300>, Unit> = "builder ".concat(builder_id)
+                    let s1: Utf8<0, 300> = match p1 Ok(v) -> v Err(_) -> "builder " end
+                    let p2: Result<Utf8<0, 300>, Unit> = s1.concat(" revoked: ")
+                    match p2 Ok(v) -> v Err(_) -> "builder revoked: " end
+                end
+            end
+        end
+    end
+    let r: Result<Utf8<0, 2304>, Unit> = prefix.concat(reason)
+    match r Ok(v) -> v Err(_) -> "revoked" end
+end
+
+export record CapsuleExpectBindIn
+    exp_method: Utf8<0, 64>
+    cap_method: Utf8<0, 64>
+    exp_mp: Utf8<0, 128>
+    cap_mp: Utf8<0, 128>
+    exp_src: Utf8<0, 512>
+    cap_src: Utf8<0, 512>
+    exp_rec: Utf8<0, 128>
+    cap_rec: Utf8<0, 128>
+end
+
+export pure fn validate_capsule_verify_bindings(in: CapsuleExpectBindIn) -> CoreErr
+    if in.exp_method.byte_len() > 0u64 && !str_eq(in.cap_method, in.exp_method) then
+        return err_c("method_mismatch", concat_512("capsule method != expected ", in.cap_method))
+    end
+    if in.exp_mp.byte_len() > 0u64 && !str_eq(in.cap_mp, in.exp_mp) then
+        return err_c("method_mismatch", "capsule method_policy_sha256 disagrees with expected")
+    end
+    if in.exp_src.byte_len() > 0u64 && !str_eq(in.cap_src, in.exp_src) then
+        return err_c("expected_source_mismatch", concat_512("capsule source_revision != expected ", in.cap_src))
+    end
+    if in.exp_rec.byte_len() > 0u64 && !str_eq(in.cap_rec, in.exp_rec) then
+        return err_c("expected_recipe_mismatch", "capsule recipe_digest disagrees with expected")
+    end
+    ok_c()
+end
+
+export pure fn validate_capsule_witness_receipt(
+    schema: Utf8<0, 256>,
+    exp_schema: Utf8<0, 256>,
+    witness_id: Utf8<0, 256>,
+    pinned_id: Utf8<0, 256>,
+    operator_id: Utf8<0, 512>,
+    op_utf8: Bool,
+    host_id: Utf8<0, 512>,
+    host_utf8: Bool,
+    exp_cap: Utf8<0, 128>,
+    cap_sha: Utf8<0, 128>
+) -> CoreErr
+    if !str_eq(schema, exp_schema) then
+        return err_c("capsule_invalid", concat_512("unexpected witness record schema ", schema))
+    end
+    if !str_eq(witness_id, pinned_id) then
+        return err_c("signature_invalid", "witness_id disagrees with pinned witness key")
+    end
+    let vo: CoreErr = validate_text_field("operator_id", operator_id, 256u64, op_utf8)
+    if !vo.ok then
+        return vo
+    end
+    let vh: CoreErr = validate_text_field("host_id", host_id, 256u64, host_utf8)
+    if !vh.ok then
+        return vh
+    end
+    if exp_cap.byte_len() > 0u64 && !str_eq(cap_sha, exp_cap) then
+        return err_c("capsule_tampered", "witness capsule_sha256 disagrees with expected")
+    end
+    ok_c()
+end
+
+export record AttestLabelsIn
+    artifact_name: Utf8<0, 2048>
+    artifact_name_utf8: Bool
+    recipe_note: Utf8<0, 4096>
+    recipe_note_utf8: Bool
+    builder_label: Utf8<0, 2048>
+    builder_label_utf8: Bool
+    operator_id: Utf8<0, 2048>
+    operator_id_utf8: Bool
+    host_id: Utf8<0, 2048>
+    host_id_utf8: Bool
+    isolation_domain: Utf8<0, 2048>
+    isolation_domain_utf8: Bool
+end
+
+export pure fn validate_attest_labels(in: AttestLabelsIn) -> CoreErr
+    let va: CoreErr = validate_artifact_name_clean(in.artifact_name, in.artifact_name_utf8)
+    if !va.ok then
+        return va
+    end
+    if in.recipe_note.byte_len() > 2048u64 then
+        return err_c("invalid_input", "recipe_note exceeds max bytes")
+    end
+    if in.recipe_note.byte_len() > 0u64 then
+        let rn_r: Result<Utf8<0, 2048>, Unit> = in.recipe_note.byte_slice(0u64, in.recipe_note.byte_len())
+        let rn: Utf8<0, 2048> = match rn_r Ok(v) -> v Err(_) -> "" end
+        let vn: CoreErr = validate_text_field("recipe_note", rn, 2048u64, in.recipe_note_utf8)
+        if !vn.ok then
+            return vn
+        end
+    end
+    if in.builder_label.byte_len() > 0u64 then
+        let vb: CoreErr = validate_text_field("builder_label", in.builder_label, 256u64, in.builder_label_utf8)
+        if !vb.ok then
+            return vb
+        end
+    end
+    if in.operator_id.byte_len() > 0u64 then
+        let vo: CoreErr = validate_text_field("operator_id", in.operator_id, 256u64, in.operator_id_utf8)
+        if !vo.ok then
+            return vo
+        end
+    end
+    if in.host_id.byte_len() > 0u64 then
+        let vh: CoreErr = validate_text_field("host_id", in.host_id, 256u64, in.host_id_utf8)
+        if !vh.ok then
+            return vh
+        end
+    end
+    if in.isolation_domain.byte_len() > 0u64 then
+        let vi: CoreErr = validate_text_field("isolation_domain", in.isolation_domain, 256u64, in.isolation_domain_utf8)
+        if !vi.ok then
+            return vi
+        end
+    end
+    ok_c()
+end
+
+export pure fn classify_err_reason(mode: Utf8<0, 16>, tag: Utf8<0, 16>) -> Utf8<0, 64>
+    if str_eq(mode, "file") then
+        return if str_eq(tag, "missing") then "artifact_file_missing" else "invalid_input" end
+    end
+    if str_eq(mode, "key") then
+        if str_eq(tag, "missing") then
+            return "missing_data"
+        end
+        return if str_eq(tag, "input") then "invalid_json" else "invalid_key" end
+    end
+    if str_eq(mode, "load") then
+        if str_eq(tag, "missing") then
+            return "missing_data"
+        end
+        return if str_eq(tag, "input") then "invalid_json" else "invalid_attestation" end
+    end
+    if str_eq(tag, "missing") then
+        return "missing_data"
+    end
+    if str_eq(tag, "key") then
+        return "invalid_key"
+    end
+    if str_eq(tag, "sig") then
+        return "signature_invalid"
+    end
+    if str_eq(tag, "tampered") then
+        return "tampered_attestation"
+    end
+    if str_eq(mode, "verify") then "invalid_attestation" else "invalid_input" end
+end
+
+export pure fn spec_wave4_b5_extra() -> Bool
+    let d1: Bool = str_eq(default_disclosure_reason("public_metadata"), "redacted for public metadata disclosure")
+    let a1: Bool = str_eq(decide_disclosure_action("slot_allowlist", true, false, false, false), "redact")
+    let a2: Bool = str_eq(decide_disclosure_action("encrypted_recipients", true, false, false, false), "encrypt")
+    let h: Utf8<0, 128> = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let qi: CoreErr = validate_witness_quorum_inputs(h, h, "structural", h, "")
+    let rp: ReporterSignOut = validate_reporter_sign_probe("s1", "s1", "proj", true, "")
+    let kf: CoreErr = validate_keyfile_loaded(true, "s1", "s1", true, true, true)
+    let rv: Utf8<0, 2304> = format_rev_hit_issue("owner", "", "bad")
+    let cv: CoreErr = validate_capsule_witness_receipt("s1", "s1", "w1", "w1", "op", true, "h1", true, h, h)
+    let al: CoreErr = validate_attest_labels(AttestLabelsIn { artifact_name: "bin.tar", artifact_name_utf8: true, recipe_note: "ok", recipe_note_utf8: true, builder_label: "b1", builder_label_utf8: true, operator_id: "op1", operator_id_utf8: true, host_id: "h1", host_id_utf8: true, isolation_domain: "dom1", isolation_domain_utf8: true })
+    let cr1: Bool = str_eq(classify_err_reason("verify", "sig"), "signature_invalid") && str_eq(classify_err_reason("file", "missing"), "artifact_file_missing")
+    d1 && a1 && a2 && qi.ok && rp.ok && str_eq(rp.subject, "proj") && kf.ok && str_eq(rv, "owner revoked: bad") && str_eq(entry_state_token(true, false, ""), "redacted") && cv.ok && al.ok && cr1
+end
