@@ -1,3 +1,5 @@
+github.com/WillBeebe/fari/file v0.1.0 h1:mSSuHIZQt/iaXuhXyTVGXAfEZEhMccGYyxG/dbSM5iw=
+github.com/WillBeebe/fari/file v0.1.0/go.mod h1:pZkxdT0P9iECe17RHBQ7YGG/zpe5+4wGWDMr3WeNYjY=
 github.com/WillBeebe/nexum/v3 v3.10.0 h1:iBTBdUpu60nZcGWm1X126BfjZhFvjBcfqpU4j7bcMKk=
 github.com/WillBeebe/nexum/v3 v3.10.0/go.mod h1:0ksbOnhXFtjbDvaE72p7gzo8XjcN/lWOdPxCkhXcrOQ=
 golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=

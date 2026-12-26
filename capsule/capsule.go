@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	farifile "github.com/WillBeebe/fari/file"
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
-	"github.com/WillBeebe/speculum/farifile"
 	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 	"github.com/WillBeebe/speculum/method"
 )

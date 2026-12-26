@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	farifile "github.com/WillBeebe/fari/file"
 	"github.com/WillBeebe/speculum"
-	"github.com/WillBeebe/speculum/farifile"
 	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 )
 

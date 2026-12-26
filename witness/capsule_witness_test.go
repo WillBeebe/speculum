@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	farifile "github.com/WillBeebe/fari/file"
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum/capsule"
-	"github.com/WillBeebe/speculum/farifile"
 	"github.com/WillBeebe/speculum/tessera"
 )
 

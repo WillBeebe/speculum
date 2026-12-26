@@ -67,7 +67,7 @@ Independent builders build the same source revision with the same recipe under a
 
 - **`speculum` (root package)**: Pairwise `Compare` / `CompareFiles`, multi-builder $k$-of-$n$ `EvaluateQuorum` with anti-Sybil independence enforcement (distinct Ed25519 keys **never** imply distinct operators or hosts), `AttestFile` (`v1`) and `AttestExtended` (`speculum/extended-attestation/v1`), signed `RevocationRecord` (`SignRevocation` / `VerifyRevocation`), and 8-state `EvaluateLifecycle`.
 - **`speculum/method`**: Seven pre-agreed verification methods (`byte`, `structural`, `behavioral`, `numerical`, `statistical`, `environment`, `provenance`) with canonical `MethodPolicy` digests, pairwise comparison (`ComparePair`), and exact Bron-Kerbosch clique clustering (`Cluster`).
-- **`speculum/farifile`**: Canonical Fari wire file formats with strict fail-closed decoding and byte-for-byte parity with `fari/wire/file`:
+- **`speculum/farifile`**: Compatibility alias and forwarding adapter converging Speculum consumers onto `github.com/WillBeebe/fari/file` (`fari/file/v1`, `v0.1.0`) while preserving public API types and fail-closed decoding:
   - `.fari` — canonical UTF-8 text (`fari/file/text/v1`)
   - `.farib` — binary framed (`FARIB1\x00\x01`)
   - `.faris` — Ed25519 signed embedded/detached (`FARIS1\x00\x01`) with retention & expiry headers
@@ -216,7 +216,7 @@ childBytes, _, err := capsule.Disclose(capBytes, capsule.DiscloseOptions{
 
 ## Catena Integration
 
-- **Nexum (`github.com/WillBeebe/nexum/v3`)**: Uses `nex.Identity`, `nex.Public`, and `nex.SignPacket`/`nex.VerifyPacket` (`PacketKindArtifact`, `PacketKindWork`, `PacketKindReview`, `PacketKindAudit`) for Ed25519 attestation, challenge, and revocation proofs, alongside `.faris`/`.farix` envelopes sharing the exact `fari/wire/file` wire specification.
+- **Nexum (`github.com/WillBeebe/nexum/v3`)**: Uses `nex.Identity`, `nex.Public`, and `nex.SignPacket`/`nex.VerifyPacket` (`PacketKindArtifact`, `PacketKindWork`, `PacketKindReview`, `PacketKindAudit`) for Ed25519 attestation, challenge, and revocation proofs, alongside `.faris`/`.farix` envelopes via `github.com/WillBeebe/fari/file` (`fari/file/v1`, shared with `fari/wire/file`).
 - **Vestigium**: Ingests `.speculum` capsules and witness receipts and propagates `stale`/`expired`/`revoked` lifecycle invalidation.
 - **Legatus**: Consumes `agent-report/v1` JSON outputs, `.speculum` capsules, and historical comparisons for reproduction exploration.
 - **Nectere (`internal/reproduction`)**: Evaluates declarative `ReproductionSpec` policies, `.speculum` capsules, and signed `.faris` witness receipts natively with anti-Sybil operator/host independence checks.
