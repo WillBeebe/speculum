@@ -23,7 +23,7 @@
 
 <p align="center">
   <a href="https://speculum.fyi">Website</a> ·
-  <a href="site/agents.md">Agent Brief</a> ·
+  <a href="https://github.com/WillBeebe/catena-docs/blob/main/sites/speculum/site/agents.md">Agent Brief</a> ·
   <a href="#quickstart-offline">Quickstart</a> ·
   <a href="#speculum-capsules--selective-disclosure">Capsules</a> ·
   <a href="examples/handoff">Handoff Example</a> ·
@@ -238,4 +238,4 @@ go run ./cmd/handoff demo
 
 ## Website
 
-The static site for [speculum.fyi](https://speculum.fyi) lives in [site/](site/) and has no dependencies. Check it with `go run ./cmd/speculum-site --check`, or run `go run ./cmd/speculum-site` and serve `site/dist`. To deploy, set the Vercel root directory to `site`.
+The static site for [speculum.fyi](https://speculum.fyi) lives in [catena-docs](https://github.com/WillBeebe/catena-docs/tree/main/sites/speculum), which checks and deploys it.
