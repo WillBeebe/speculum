@@ -207,6 +207,12 @@ childBytes, _, err := capsule.Disclose(capBytes, capsule.DiscloseOptions{
 })
 ```
 
+### Would the regression plan catch a known bug?
+
+Before signing a claim with `regression.Open`, declare which inputs should fail for each deliberately incorrect implementation. Record a reference run and each control run in plan order. Call [`regression.CheckControls(plan, reference, controls)`](regression/controls.go) and check the error. Success requires that the reference match every case and that each control fail on exactly its declared inputs.
+
+The [space-trimming example](regression/controls_test.go) shows how to distinguish a control that escaped entirely from one that missed an expected failure or broke an unrelated case. Invalid data, unavailable runs or a reference mismatch yield an error without control results. The offline check compares supplied strings only. Callers are responsible for recording outputs faithfully and establishing their origin. The check leaves signed evidence and verdicts unchanged.
+
 ## Current Limits (Honest Scope)
 
 - **Experimental software**: Not yet externally audited for high-assurance release custody.
