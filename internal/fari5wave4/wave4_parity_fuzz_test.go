@@ -12,10 +12,10 @@ import (
 
 	"github.com/WillBeebe/nexum/v3/nex"
 	"github.com/WillBeebe/speculum"
-	"github.com/WillBeebe/speculum/interop"
 	corequorumfari "github.com/WillBeebe/speculum/internal/fari5wave4/corequorum"
 	interopfari "github.com/WillBeebe/speculum/internal/fari5wave4/interop"
 	methodfari "github.com/WillBeebe/speculum/internal/fari5wave4/method"
+	"github.com/WillBeebe/speculum/interop"
 )
 
 func TestMethodFariBoundaryAndParity(t *testing.T) {
@@ -103,16 +103,16 @@ func TestInteropFariBoundaryCapAndRegressions(t *testing.T) {
 	}
 	prov := interop.ProvenanceInput{
 		Attestation: speculum.Attestation{
-			Schema:         speculum.AttestationSchema,
-			ArtifactName:   "primary-app",
-			ArtifactSHA256: shaA,
-			ArtifactSize:   42,
-			SourceRevision: "rev-1",
-			RecipeDigest:   shaB,
-			BuilderLabel:        "builder-1",
-			SignerID:            shaA,
+			Schema:            speculum.AttestationSchema,
+			ArtifactName:      "primary-app",
+			ArtifactSHA256:    shaA,
+			ArtifactSize:      42,
+			SourceRevision:    "rev-1",
+			RecipeDigest:      shaB,
+			BuilderLabel:      "builder-1",
+			SignerID:          shaA,
 			SignerEd25519Hash: shaA,
-			CreatedAtUTC:        "2026-01-01T00:00:00Z",
+			CreatedAtUTC:      "2026-01-01T00:00:00Z",
 		},
 	}
 	cdxBig, err := interop.ExportCycloneDX16(prov, pkgs2049[1:]...)
