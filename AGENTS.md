@@ -6,7 +6,7 @@ Speculum (`github.com/WillBeebe/speculum`) provides independent build reproducti
 
 - **Zero new Python:** Never create new `.py` files or inline `python3` blocks in scripts, site builders, CI workflows, Makefiles, validation helpers, or tests.
 - **Default to Go + Fari:**
-  - Keep capsule creation, quorum/lifecycle evaluation, interop, and CLIs (`cmd/speculum`, `cmd/speculum-site`) in Go 1.26+.
+  - Keep capsule creation, quorum/lifecycle evaluation, interop, and CLIs (`cmd/speculum`, `cmd/speculum-site`) in Go 1.27+.
   - Express new verdict/quorum policies in `.fari` where supported.
 - The website lives in `WillBeebe/catena-docs` under `sites/speculum/`; `cmd/speculum-site` here only validates agent reports.
 

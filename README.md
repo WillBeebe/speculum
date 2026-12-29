@@ -42,7 +42,7 @@
   <a href="https://catena.fyi/engineering.html">Engineering</a>
 </p>
 
-`speculum` is the Go 1.26 reproducibility and artifact integrity layer of Catena (`github.com/WillBeebe/speculum`).
+`speculum` is the Go 1.27 reproducibility and artifact integrity layer of Catena (`github.com/WillBeebe/speculum`).
 
 Independent builders build the same source revision with the same recipe under a pre-agreed verification method policy, sign local attestations using separate **Nexum v3.3.0** Ed25519+X25519 identities (`github.com/WillBeebe/nexum/v3/nex`), and verifiers evaluate pairwise or $k$-of-$n$ multi-builder quorums with explicit operator/host independence checks, portable `.speculum` Capsules, encrypted `.farix`/`.faris` Fari files, and SLSA/in-toto/Sigstore/SPDX/CycloneDX interoperability bundles.
 
@@ -103,7 +103,7 @@ release.speculum
 
 ## Quickstart (Offline)
 
-Requires Go 1.26+. From the `speculum` directory:
+Requires Go 1.27+. From the `speculum` directory:
 
 ```sh
 # Offline zero-flag demo (emits exactly one Legatus agent-report/v1 JSON object on stdout)

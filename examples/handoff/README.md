@@ -1,6 +1,6 @@
 # Speculum Nexum V3 TaskHandoffV3 Integration (`examples/handoff`)
 
-An independent Go 1.26 submodule (`github.com/WillBeebe/speculum/examples/handoff`) built on native Nexum V3 APIs that verifies exported Nexum `TaskHandoffV3` JSON proofs against independently supplied pins and local artifact files, emitting Legatus-compatible `agent-report/v1` JSON receipts (`project: "speculum"`).
+An independent Go 1.27 submodule (`github.com/WillBeebe/speculum/examples/handoff`) built on native Nexum V3 APIs that verifies exported Nexum `TaskHandoffV3` JSON proofs against independently supplied pins and local artifact files, emitting Legatus-compatible `agent-report/v1` JSON receipts (`project: "speculum"`).
 
 ## Scope & Trust Boundary
 
